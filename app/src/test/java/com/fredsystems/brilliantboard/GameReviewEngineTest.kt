@@ -9,6 +9,7 @@ import com.fredsystems.brilliantboard.domain.review.GameReviewEngine
 import com.fredsystems.brilliantboard.engine.PositionEvaluator
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -51,5 +52,33 @@ class GameReviewEngineTest {
     fun badgeForLossIsBlunderForLargeLoss() {
         assertEquals(MoveBadge.BLUNDER, GameReviewEngine.badgeFor(35f))
         assertEquals(MoveBadge.GOOD, GameReviewEngine.badgeFor(3f))
+    }
+
+    private class SideToMoveEvaluator : PositionEvaluator {
+        override suspend fun evaluate(fen: String, moves: List<String>, depth: Int, multiPv: Int) =
+            listOf(
+                EngineLine(
+                    moves = listOf(if (moves.isEmpty()) "e2e4" else "e7e5"),
+                    cp = if (moves.size == 1) 800 else 500,
+                    depth = depth,
+                )
+            )
+    }
+
+    @Test
+    fun blackBlunderIsJudgedFromBlacksPerspective() = runBlocking {
+        val firstFen = Position.START.apply(Position.START.parseUci("e2e4")!!).fen()
+        val secondFen = Position.fromFen(firstFen).apply(Position.fromFen(firstFen).parseUci("e7e5")!!).fen()
+        val game = testGame(
+            moves = listOf(
+                MoveRecord(1, "e4", "e2e4", firstFen, side = com.fredsystems.brilliantboard.domain.model.Side.WHITE),
+                MoveRecord(2, "e5", "e7e5", secondFen, side = com.fredsystems.brilliantboard.domain.model.Side.BLACK),
+            ),
+        )
+
+        val report = GameReviewEngine.analyse(game, SideToMoveEvaluator(), depth = 12, multiPv = 1)
+
+        assertEquals(MoveBadge.BLUNDER, report.reviews[1].badge)
+        assertNotEquals(MoveBadge.FORCED, report.reviews[0].badge)
     }
 }

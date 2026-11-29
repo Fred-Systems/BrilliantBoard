@@ -12,15 +12,21 @@ move classification, and an interactive Compose chessboard.
 
 ### Usability
 - Debounced smart username search while typing (local accounts, game history and live
-  Chess.com/Lichess profile matches) for both importing and opponent scouting.
+  Chess.com/Lichess profile matches) for both importing and opponent scouting, with profile
+  pictures where the platform provides one. Clicking a scout suggestion auto-builds the
+  gameplan card using the exact account returned by search.
 - Aetheris-derived board: 25 board colour themes and 42 Lichess piece sets selectable in
   Settings, with drag/tap moves, legal indicators, check glow, arrows and piece animation.
 - Settings → Updates checks GitHub Releases, offers one-tap install of the signed APK and
   always allows saving the latest APK to device Downloads.
 
 ### Import & sync
-- Chess.com public API with custom `User-Agent`, ETag conditional requests, incremental
-  monthly archive sync and a polite 300 ms rate limiter.
+- Choose how many games to check when linking an account: 50/100/200/300/400/500 (default)/
+  1000/All or a custom number. More games take longer, but sync runs in WorkManager in the
+  background so the app does not need to stay open; periodic sync keeps data current.
+- Chess.com public API with custom `User-Agent`, ETag conditional requests (profile lookups
+  bypass ETag so a just-found player is never misreported as missing), incremental monthly
+  archive sync and a polite 300 ms rate limiter.
 - Lichess public API with NDJSON streaming of the games export (`pgnInJson=true&clocks=true&evals=true&opening=true`),
   rating history and activity. Cloud evaluations in PGN comments are reused.
 - Universal PGN parser: ECO, opening, Elo, time control, termination, `[%clk]` clocks,
@@ -52,8 +58,15 @@ the win-probability model:
 win% = 50 + 50 * (2 / (1 + exp(-0.00368208 * cp)) - 1)
 ```
 
-Overall accuracy and estimated performance Elo are computed for both sides. Every critical
-move exposes **Show best line** and **Retry mistake** drill actions.
+Overall accuracy and estimated performance Elo are computed for both sides, plus
+opening/middlegame/endgame accuracy, centipawn-loss aware classification and a move-quality
+breakdown. Every critical move exposes **Show best line** and **Retry mistake** drill actions.
+
+The 10 newest games of every linked account are analysed automatically in the background and
+refreshed as new games arrive. Every analysis is saved in Room; the Saved analyses list opens
+any older review instantly, and any game can be re-analysed manually at full length.
+Playback, flip, playthrough, best-line and drill controls sit directly under the board, above
+the move list.
 
 ## Building
 
@@ -118,7 +131,8 @@ and attaches it to a GitHub Release in this repository.
 
 ```
 app/src/main/java/com/fredsystems/brilliantboard/
-├── data/        local (Room), remote (Ktor DTOs/APIs), scraper (PGN), repository, sync
+├── data/        local (Room), remote (Ktor DTOs/APIs), scraper (PGN), repository, sync,
+│                background WorkManager sync and auto-analysis workers
 ├── domain/      chess rules engine, models, review math, scouting analytics
 ├── engine/      UCI Stockfish controller, PGN-eval fallback evaluator
 ├── di/          Koin modules

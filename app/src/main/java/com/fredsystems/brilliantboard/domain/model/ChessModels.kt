@@ -1,5 +1,7 @@
 package com.fredsystems.brilliantboard.domain.model
 
+import kotlinx.serialization.Serializable
+
 /** Platform a game/account belongs to. */
 enum class Platform(val label: String) {
     CHESS_COM("Chess.com"),
@@ -166,6 +168,7 @@ data class GameRecord(
 }
 
 /** Win probability sample used to draw the evaluation graph. */
+@Serializable
 data class EvalPoint(val ply: Int, val winPercent: Float, val cp: Int? = null, val mate: Int? = null)
 
 data class EngineLine(
@@ -180,6 +183,7 @@ data class EngineLine(
     } ?: cp?.let { if (it >= 0) "+${it / 100f}" else "${it / 100f}" } ?: "0.00"
 }
 
+@Serializable
 enum class MoveBadge(val symbol: String, val colorHex: String, val description: String) {
     BOOK("", "#9AA0A6", "Opening book move"),
     FORCED("", "#9AA0A6", "Only legal move"),
@@ -194,6 +198,7 @@ enum class MoveBadge(val symbol: String, val colorHex: String, val description: 
     BLUNDER("??", "#E76A5E", "Major loss of advantage"),
 }
 
+@Serializable
 data class MoveReview(
     val ply: Int,
     val san: String,
@@ -206,6 +211,7 @@ data class MoveReview(
     val evaluationCp: Int? = null,
     val mate: Int? = null,
     val comment: String? = null,
+    val cpLoss: Int? = null,
 ) {
     val isCritical: Boolean get() = badge in setOf(
         MoveBadge.INACCURACY, MoveBadge.MISTAKE, MoveBadge.BLUNDER,
@@ -213,6 +219,10 @@ data class MoveReview(
     )
 }
 
+@Serializable
+data class PhaseAccuracy(val label: String, val accuracy: Float)
+
+@Serializable
 data class GameReviewReport(
     val gameId: String,
     val whiteAccuracy: Float,
@@ -221,9 +231,27 @@ data class GameReviewReport(
     val blackPerformanceElo: Int,
     val reviews: List<MoveReview>,
     val evalGraph: List<EvalPoint>,
+    val phaseAccuracy: List<PhaseAccuracy> = emptyList(),
 ) {
     val blunders: Int get() = reviews.count { it.badge == MoveBadge.BLUNDER }
     val mistakes: Int get() = reviews.count { it.badge == MoveBadge.MISTAKE }
     val inaccuracies: Int get() = reviews.count { it.badge == MoveBadge.INACCURACY }
     val brilliancies: Int get() = reviews.count { it.badge == MoveBadge.BRILLIANT }
+    val greats: Int get() = reviews.count { it.badge == MoveBadge.GREAT }
+    val excellents: Int get() = reviews.count { it.badge == MoveBadge.EXCELLENT }
+    val missedMates: Int get() = reviews.count { it.badge == MoveBadge.MISSED_MATE }
+    val forced: Int get() = reviews.count { it.badge == MoveBadge.FORCED }
+    val book: Int get() = reviews.count { it.badge == MoveBadge.BOOK }
+    val best: Int get() = reviews.count { it.badge == MoveBadge.BEST }
+    val totalMoves: Int get() = reviews.size
+    val averageMoveLoss: Float get() = if (reviews.isEmpty()) 0f else reviews.sumOf { it.winLoss.toDouble() }.toFloat() / reviews.size
 }
+
+/** A locally persisted review, restored instantly when a game is opened again. */
+data class SavedAnalysis(
+    val report: GameReviewReport,
+    val analyzedAt: Long,
+    val depth: Int,
+    val multiPv: Int,
+    val pgnHash: Int = 0,
+)

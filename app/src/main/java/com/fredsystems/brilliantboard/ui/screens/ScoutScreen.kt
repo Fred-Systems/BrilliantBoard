@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -45,13 +46,10 @@ fun ScoutScreen(
             SectionCard(title = "Opponent prep") {
                 com.fredsystems.brilliantboard.ui.common.UsernameSearchField(
                     value = state.query,
-                    onValueChange = { viewModel.setQuery(it); searchViewModel.search(it) },
+                    onValueChange = { viewModel.setQuery(it) },
                     label = "Username to scout (smart search)",
                     searchViewModel = searchViewModel,
-                    onSelected = { name, suggestedPlatform ->
-                        viewModel.setQuery(name)
-                        suggestedPlatform?.let { viewModel.setPlatform(it) }
-                    },
+                    onSelected = { suggestion -> viewModel.searchFromSuggestion(suggestion) },
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -79,6 +77,22 @@ fun ScoutScreen(
         } else {
             item {
                 SectionCard(title = "Gameplan vs ${dossier.opponentName}") {
+                    state.profile?.let { profile ->
+                        Row(
+                            Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            com.fredsystems.brilliantboard.ui.common.PlayerAvatar(
+                                profile.avatarUrl, profile.username,
+                            )
+                            Spacer(Modifier.size(10.dp))
+                            Text(
+                                "${profile.displayLabel} · ${profile.platform.label}" +
+                                    (profile.ratings.values.maxOrNull()?.let { " · $it" } ?: ""),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatTile("Games", dossier.gamesAnalyzed.toString(), modifier = Modifier.weight(1f))
                         StatTile("H2H", dossier.headToHead.games.toString(), Accent, Modifier.weight(1f))

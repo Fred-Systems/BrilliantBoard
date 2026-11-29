@@ -10,3 +10,4 @@ captures/
 /release-keystore.jks
 *.apk
 keystore.properties
+app/src/main/jniLibs/*/libstockfish.so

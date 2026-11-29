@@ -8,22 +8,44 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.fredsystems.brilliantboard.data.local.AnalysisDao
+import com.fredsystems.brilliantboard.data.local.AnalysisEntity
 import com.fredsystems.brilliantboard.data.local.GameDao
 import com.fredsystems.brilliantboard.data.scraper.PgnParser
+import com.fredsystems.brilliantboard.domain.model.EvalPoint
 import com.fredsystems.brilliantboard.domain.model.GameRecord
+import com.fredsystems.brilliantboard.domain.model.GameReviewReport
+import com.fredsystems.brilliantboard.domain.model.MoveReview
+import com.fredsystems.brilliantboard.domain.model.PhaseAccuracy
 import com.fredsystems.brilliantboard.domain.model.Platform
+import com.fredsystems.brilliantboard.domain.model.SavedAnalysis
 import com.fredsystems.brilliantboard.domain.model.Side
 import com.fredsystems.brilliantboard.domain.model.TimeClass
+import com.fredsystems.brilliantboard.domain.review.AccuracyCalculator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+object SyncGameLimits {
+    const val ALL = -1
+    const val CUSTOM = -2
+    val presets = listOf(50, 100, 200, 300, 400, 500, 1000, ALL)
+    fun label(limit: Int): String = if (limit == ALL) "All" else limit.toString()
+    fun parse(value: String): Int? =
+        if (value.trim().equals("all", true)) ALL else value.trim().toIntOrNull()?.coerceIn(10, 10_000)
+    fun effective(limit: Int): Int = if (limit == ALL) Int.MAX_VALUE else limit.coerceIn(10, 10_000)
+}
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore("brilliantboard_settings")
 
 class ChessRepository(
     private val gameDao: GameDao,
+    private val analysisDao: AnalysisDao,
     private val parser: PgnParser,
+    private val json: Json,
 ) {
     fun observeGames(username: String): Flow<List<GameRecord>> = gameDao
         .observeGames(username.lowercase(), 50_000)
@@ -53,7 +75,72 @@ class ChessRepository(
     ).mapNotNull { it.toRecord(parser) }
 
     suspend fun count(username: String): Int = gameDao.count(username.lowercase())
+
+    fun observeAnalyses(): Flow<List<SavedAnalysis>> = analysisDao.observeAll()
+        .map { entities -> entities.mapNotNull { it.toSaved(json) } }
+        .flowOn(Dispatchers.Default)
+
+    suspend fun analysisFor(gameId: String): SavedAnalysis? = analysisDao.find(gameId)?.toSaved(json)
+
+    suspend fun analysisCount(): Int = analysisDao.count()
+
+    suspend fun saveAnalysis(
+        gameId: String,
+        ownerUsername: String,
+        report: GameReviewReport,
+        pgnHash: Int,
+        depth: Int,
+        multiPv: Int,
+    ) {
+        analysisDao.upsert(
+            AnalysisEntity(
+                gameId = gameId,
+                ownerUsername = ownerUsername.lowercase(),
+                whiteAccuracy = report.whiteAccuracy,
+                blackAccuracy = report.blackAccuracy,
+                whitePerformanceElo = report.whitePerformanceElo,
+                blackPerformanceElo = report.blackPerformanceElo,
+                reviewsJson = json.encodeToString(report.reviews),
+                evalGraphJson = json.encodeToString(report.evalGraph),
+                analyzedAt = System.currentTimeMillis(),
+                pgnHash = pgnHash,
+                depth = depth,
+                multiPv = multiPv,
+            )
+        )
+    }
 }
+
+private fun AnalysisEntity.toSaved(json: Json): SavedAnalysis? = runCatching {
+    val reviews = json.decodeFromString<List<MoveReview>>(reviewsJson)
+    val phases = listOf("Opening", "Middlegame", "Endgame").mapNotNull { label ->
+        val losses = reviews.filter { review ->
+            val phase = when {
+                review.ply <= 20 -> "Opening"
+                review.ply <= 60 -> "Middlegame"
+                else -> "Endgame"
+            }
+            phase == label
+        }.map { it.winLoss }
+        if (losses.isEmpty()) null else PhaseAccuracy(label, AccuracyCalculator.gameAccuracy(losses))
+    }
+    SavedAnalysis(
+        report = GameReviewReport(
+            gameId = gameId,
+            whiteAccuracy = whiteAccuracy,
+            blackAccuracy = blackAccuracy,
+            whitePerformanceElo = whitePerformanceElo,
+            blackPerformanceElo = blackPerformanceElo,
+            reviews = reviews,
+            evalGraph = json.decodeFromString<List<EvalPoint>>(evalGraphJson),
+            phaseAccuracy = phases,
+        ),
+        analyzedAt = analyzedAt,
+        depth = depth,
+        multiPv = multiPv,
+        pgnHash = pgnHash,
+    )
+}.getOrNull()
 
 data class AppSettings(
     val boardTheme: String = "brown",
@@ -67,6 +154,7 @@ data class AppSettings(
     val boardScale: Float = 1f,
     val autoCheckUpdates: Boolean = true,
     val accentTheme: String = "teal",
+    val syncGameLimit: Int = 500,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -82,6 +170,7 @@ class SettingsRepository(private val context: Context) {
         val BOARD_SCALE = androidx.datastore.preferences.core.floatPreferencesKey("board_scale")
         val AUTO_UPDATES = booleanPreferencesKey("auto_updates")
         val ACCENT = stringPreferencesKey("accent_theme")
+        val SYNC_LIMIT = intPreferencesKey("sync_game_limit")
         val FAVORITES = androidx.datastore.preferences.core.stringSetPreferencesKey("favorite_games")
     }
 
@@ -98,6 +187,7 @@ class SettingsRepository(private val context: Context) {
             boardScale = prefs[Keys.BOARD_SCALE] ?: 1f,
             autoCheckUpdates = prefs[Keys.AUTO_UPDATES] != false,
             accentTheme = prefs[Keys.ACCENT] ?: "teal",
+            syncGameLimit = prefs[Keys.SYNC_LIMIT] ?: 500,
         )
     }
 
@@ -108,6 +198,10 @@ class SettingsRepository(private val context: Context) {
     }
     suspend fun setAutoUpdates(enabled: Boolean) = context.settingsDataStore.edit { it[Keys.AUTO_UPDATES] = enabled }
     suspend fun setAccent(theme: String) = context.settingsDataStore.edit { it[Keys.ACCENT] = theme }
+
+    suspend fun setSyncGameLimit(limit: Int) = context.settingsDataStore.edit { prefs ->
+        prefs[Keys.SYNC_LIMIT] = if (limit == SyncGameLimits.ALL) SyncGameLimits.ALL else limit.coerceIn(10, 10_000)
+    }
 
     val favorites: Flow<Set<String>> = context.settingsDataStore.data.map { prefs ->
         prefs[Keys.FAVORITES].orEmpty()

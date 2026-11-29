@@ -7,6 +7,7 @@ import com.fredsystems.brilliantboard.domain.model.GameRecord
 import com.fredsystems.brilliantboard.domain.model.GameReviewReport
 import com.fredsystems.brilliantboard.domain.model.MoveBadge
 import com.fredsystems.brilliantboard.domain.model.MoveReview
+import com.fredsystems.brilliantboard.domain.model.PhaseAccuracy
 import com.fredsystems.brilliantboard.domain.model.Side
 import com.fredsystems.brilliantboard.engine.PositionEvaluator
 
@@ -18,7 +19,7 @@ object GameReviewEngine {
         evaluator: PositionEvaluator,
         depth: Int = 18,
         multiPv: Int = 3,
-        maxPlies: Int = 200,
+        maxPlies: Int = Int.MAX_VALUE,
         onProgress: (Float) -> Unit = {},
     ): GameReviewReport {
         val initialFen = initialFen(game)
@@ -41,6 +42,8 @@ object GameReviewEngine {
         val graph = mutableListOf<EvalPoint>()
         val whiteLosses = mutableListOf<Float>()
         val blackLosses = mutableListOf<Float>()
+        val whiteByPhase = linkedMapOf("Opening" to mutableListOf<Float>(), "Middlegame" to mutableListOf<Float>(), "Endgame" to mutableListOf<Float>())
+        val blackByPhase = linkedMapOf("Opening" to mutableListOf<Float>(), "Middlegame" to mutableListOf<Float>(), "Endgame" to mutableListOf<Float>())
 
         var positionBefore = runCatching { Position.fromFen(initialFen) }.getOrDefault(Position.START)
         moves.forEachIndexed { index, move ->
@@ -50,33 +53,49 @@ object GameReviewEngine {
             val bestBefore = beforeLines.firstOrNull()
             val bestAfter = afterLines.firstOrNull()
             val secondBest = beforeLines.getOrNull(1)
+            val positionAfter = runCatching { Position.fromFen(move.fen) }.getOrNull()
 
             val scoreBefore = bestBefore?.let { WinProbability.from(it.cp, it.mate) } ?: 50f
-            val scoreAfterForMover = bestAfter?.let { WinProbability.from(it.cp, it.mate) }
-                ?.let { if (moverIsWhite) 100f - it else it } ?: scoreBefore
+            val afterCp = bestAfter?.cp ?: move.evalCp
+            val afterMate = bestAfter?.mate ?: move.mate
+            val scoreAfterForMover = WinProbability.from(afterCp, afterMate)
+                ?.let { 100f - it } ?: scoreBefore
             val secondBestWin = secondBest?.let { WinProbability.from(it.cp, it.mate) } ?: scoreAfterForMover
 
-            val winBefore = if (moverIsWhite) scoreBefore else 100f - scoreBefore
+            val winBefore = scoreBefore
             val winAfter = scoreAfterForMover
             val loss = (winBefore - winAfter).coerceAtLeast(0f)
+            val cpLoss = if (loss > 0f) {
+                (WinProbability.centipawnsFor(winBefore) - WinProbability.centipawnsFor(winAfter))
+                    .coerceIn(0, 10_000)
+            } else 0
 
+            val missedMate = bestBefore?.mate != null && bestBefore.mate > 0 &&
+                bestAfter?.mate == null && positionAfter?.isCheckmate() != true
             val badge = MoveClassifier.classify(
                 ClassificationInput(
                     winBefore = winBefore,
                     winAfter = winAfter,
                     secondBestWinAfter = secondBestWin,
                     isInBook = index < bookSans.size && bookSans[index] == move.san,
-                    isOnlyLegalMove = beforeLines.size == 1,
+                    isOnlyLegalMove = positionBefore.legalMoves().size <= 1,
                     isSacrifice = move.isSacrifice,
                     isEngineTopMove = bestBefore?.moves?.firstOrNull()?.let {
                         it.equals(move.uci, true)
                     } == true,
-                    missedForcedMate = bestBefore?.mate != null && bestAfter?.mate == null &&
-                        bestBefore.mate != 0,
+                    missedForcedMate = missedMate,
+                    isPromotion = move.san.contains('='),
+                    cpLoss = cpLoss,
                 )
             )
 
-            if (moverIsWhite) whiteLosses += loss else blackLosses += loss
+            if (moverIsWhite) {
+                whiteLosses += loss
+                whiteByPhase.getValue(phaseOf(move.ply)) += loss
+            } else {
+                blackLosses += loss
+                blackByPhase.getValue(phaseOf(move.ply)) += loss
+            }
 
             val beforeWhiteWin = if (positionBefore.whiteToMove) scoreBefore else 100f - scoreBefore
             graph += EvalPoint(ply = move.ply, winPercent = beforeWhiteWin, cp = bestBefore?.cp, mate = bestBefore?.mate)
@@ -93,14 +112,23 @@ object GameReviewEngine {
                 evaluationCp = bestBefore?.cp,
                 mate = bestBefore?.mate,
                 comment = MoveClassifier.comment(badge),
+                cpLoss = cpLoss,
             )
 
-            runCatching { Position.fromFen(move.fen) }.getOrNull()?.let { positionBefore = it }
+            if (positionAfter != null) positionBefore = positionAfter
         }
 
         onProgress(1f)
         val whiteAccuracy = AccuracyCalculator.gameAccuracy(whiteLosses)
         val blackAccuracy = AccuracyCalculator.gameAccuracy(blackLosses)
+        val phaseAccuracy = listOf("Opening", "Middlegame", "Endgame").mapNotNull { phase ->
+            val white = whiteByPhase.getValue(phase)
+            val black = blackByPhase.getValue(phase)
+            if (white.isEmpty() && black.isEmpty()) null else {
+                val combined = white + black
+                PhaseAccuracy(phase, AccuracyCalculator.gameAccuracy(combined))
+            }
+        }
         return GameReviewReport(
             gameId = game.id,
             whiteAccuracy = whiteAccuracy,
@@ -117,7 +145,14 @@ object GameReviewEngine {
             ),
             reviews = reviews,
             evalGraph = graph,
+            phaseAccuracy = phaseAccuracy,
         )
+    }
+
+    private fun phaseOf(ply: Int): String = when {
+        ply <= 20 -> "Opening"
+        ply <= 60 -> "Middlegame"
+        else -> "Endgame"
     }
 
     private fun initialFen(game: GameRecord): String {

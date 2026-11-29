@@ -1,6 +1,7 @@
 package com.fredsystems.brilliantboard
 
 import android.app.Application
+import com.fredsystems.brilliantboard.data.work.BackgroundScheduler
 import com.fredsystems.brilliantboard.di.appModule
 import com.fredsystems.brilliantboard.util.CrashLogger
 import org.koin.android.ext.koin.androidContext
@@ -14,5 +15,6 @@ class BrilliantBoardApp : Application() {
             androidContext(this@BrilliantBoardApp)
             modules(appModule)
         }
+        runCatching { BackgroundScheduler.schedule(this) }
     }
 }

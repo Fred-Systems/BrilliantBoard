@@ -49,6 +49,24 @@ class MoveClassifierTest {
         val input = input(95f, 70f) { copy(missedForcedMate = true) }
         assertEquals(MoveBadge.MISSED_MATE, MoveClassifier.classify(input))
     }
+
+    @Test
+    fun largeCentipawnLossEscalatesOtherwiseGoodMove() {
+        val input = input(50f, 49.5f) { copy(cpLoss = 250) }
+        assertEquals(MoveBadge.BLUNDER, MoveClassifier.classify(input))
+    }
+
+    @Test
+    fun smallCentipawnLossKeepsBestMove() {
+        val input = input(50f, 49.5f) { copy(cpLoss = 5) }
+        assertEquals(MoveBadge.BEST, MoveClassifier.classify(input))
+    }
+
+    @Test
+    fun realOnlyLegalMoveIsForced() {
+        val input = input(50f, 10f) { copy(isOnlyLegalMove = true) }
+        assertEquals(MoveBadge.FORCED, MoveClassifier.classify(input))
+    }
 }
 
 class AccuracyCalculatorTest {

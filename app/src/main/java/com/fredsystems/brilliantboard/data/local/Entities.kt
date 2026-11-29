@@ -63,3 +63,19 @@ data class SyncStateEntity(
     val cursor: String? = null,
     val etag: String? = null,
 )
+
+@Entity(tableName = "analyses", indices = [Index(value = ["ownerUsername"]), Index(value = ["analyzedAt"])])
+data class AnalysisEntity(
+    @PrimaryKey val gameId: String,
+    val ownerUsername: String,
+    val whiteAccuracy: Float,
+    val blackAccuracy: Float,
+    val whitePerformanceElo: Int,
+    val blackPerformanceElo: Int,
+    val reviewsJson: String,
+    val evalGraphJson: String,
+    val analyzedAt: Long,
+    val pgnHash: Int,
+    val depth: Int,
+    val multiPv: Int,
+)

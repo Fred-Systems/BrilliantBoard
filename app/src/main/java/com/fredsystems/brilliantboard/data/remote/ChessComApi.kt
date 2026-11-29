@@ -48,12 +48,13 @@ class ChessComApi(
         private const val BASE = "https://api.chess.com/pub"
     }
 
-    private suspend inline fun <reified T> fetch(url: String): T? = withContext(Dispatchers.IO) {
+    private suspend inline fun <reified T> fetch(url: String, useEtag: Boolean = true): T? =
+        withContext(Dispatchers.IO) {
         rateLimiter.waitTurn()
         val response: HttpResponse = client.request(url) {
             header("User-Agent", USER_AGENT)
             header("Accept", "application/json")
-            etagCache.etagFor(url)?.let { header("If-None-Match", it) }
+            if (useEtag) etagCache.etagFor(url)?.let { header("If-None-Match", it) }
         }
         etagCache.remember(response, url)
         when (response.status) {
@@ -67,7 +68,7 @@ class ChessComApi(
     }
 
     suspend fun profile(username: String): ChessComProfile? =
-        fetch<ChessComProfile>("$BASE/player/${username.trim().lowercase()}")
+        fetch<ChessComProfile>("$BASE/player/${username.trim().lowercase()}", useEtag = false)
 
     suspend fun stats(username: String): ChessComStats? =
         fetch<ChessComStats>("$BASE/player/${username.trim().lowercase()}/stats")

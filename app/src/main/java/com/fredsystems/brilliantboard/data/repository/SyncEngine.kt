@@ -13,7 +13,11 @@ import com.fredsystems.brilliantboard.domain.model.GameRecord
 import com.fredsystems.brilliantboard.domain.model.Platform
 import com.fredsystems.brilliantboard.domain.model.PlayerProfile
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 
@@ -54,6 +58,10 @@ class SyncEngine(
         accountDao.ownAccounts().map { it.toProfile() }
     }
 
+    fun observeOwnAccounts(): Flow<List<PlayerProfile>> = accountDao.observeAll()
+        .map { rows -> rows.filter { it.isOwn }.map { it.toProfile() } }
+        .flowOn(Dispatchers.IO)
+
     suspend fun fetchProfile(username: String, platform: Platform): PlayerProfile? =
         withContext(Dispatchers.IO) {
             when (platform) {
@@ -66,37 +74,46 @@ class SyncEngine(
             }
         }
 
-    suspend fun sync(username: String, platform: Platform): SyncResult = withContext(Dispatchers.IO) {
+    suspend fun sync(username: String, platform: Platform, maxGames: Int = 500): SyncResult =
+        withContext(Dispatchers.IO) {
         val key = "${platform.name}:${username.lowercase()}"
         val state = syncStateDao.find(key)
-        val lastSync = state?.lastSyncedAt ?: 0L
+        val limit = SyncGameLimits.effective(maxGames)
+        val previousLimit = state?.cursor?.toIntOrNull() ?: 500
+        val lastSync = if (limit > SyncGameLimits.effective(previousLimit)) 0L else state?.lastSyncedAt ?: 0L
         val count = when (platform) {
-            Platform.CHESS_COM -> syncChessCom(username, lastSync)
-            Platform.LICHESS -> syncLichess(username, lastSync)
+            Platform.CHESS_COM -> syncChessCom(username, lastSync, limit)
+            Platform.LICHESS -> syncLichess(username, lastSync, limit)
         }
         syncStateDao.upsert(
-            state?.copy(lastSyncedAt = System.currentTimeMillis())
-                ?: SyncStateEntity(key = key, lastSyncedAt = System.currentTimeMillis())
+            state?.copy(lastSyncedAt = System.currentTimeMillis(), cursor = maxGames.toString())
+                ?: SyncStateEntity(key = key, lastSyncedAt = System.currentTimeMillis(), cursor = maxGames.toString())
         )
+        val existing = accountDao.find(username.lowercase(), platform.name)
         accountDao.upsert(
             com.fredsystems.brilliantboard.data.local.AccountEntity(
                 id = key,
                 username = username.lowercase(),
                 platform = platform.name,
-                isOwn = accountDao.find(username.lowercase(), platform.name)?.isOwn ?: false,
+                displayName = existing?.displayName,
+                avatarUrl = existing?.avatarUrl,
+                country = existing?.country,
+                isOwn = existing?.isOwn ?: false,
                 lastSyncedAt = System.currentTimeMillis(),
             )
         )
         SyncResult(count, platform, username)
     }
 
-    private suspend fun syncChessCom(username: String, lastSync: Long): Int {
+    private suspend fun syncChessCom(username: String, lastSync: Long, maxGames: Int): Int {
         val archives = chessComApi.archives(username)
         var imported = 0
-        archives.filter { archiveEnd(it) >= lastSync }.forEach { url ->
+        for (url in archives.sortedByDescending { archiveEnd(it) }) {
+            if (imported >= maxGames) break
+            if (lastSync > 0 && archiveEnd(url) < lastSync) break
             runCatching {
-                val games = chessComApi.monthlyGames(url)
-                val records = games.mapNotNull { game ->
+                val games = chessComApi.monthlyGames(url).sortedByDescending { it.endTime }
+                val records = games.take(maxGames - imported).mapNotNull { game ->
                     runCatching { game.toRecord(username, url) }.getOrNull()
                 }
                 if (records.isNotEmpty()) {
@@ -110,7 +127,7 @@ class SyncEngine(
         return imported
     }
 
-    private suspend fun syncLichess(username: String, lastSync: Long): Int {
+    private suspend fun syncLichess(username: String, lastSync: Long, maxGames: Int): Int {
         lichessApi.profile(username)?.let { user ->
             val history = lichessApi.ratingHistory(username)
             ratingDao.deleteFor(username.lowercase(), Platform.LICHESS.name)
@@ -133,7 +150,11 @@ class SyncEngine(
 
         var imported = 0
         val batch = mutableListOf<GameRecord>()
-        lichessApi.games(username, since = lastSync.takeIf { it > 0 }).collect { game ->
+        lichessApi.games(
+            username,
+            since = lastSync.takeIf { it > 0 },
+            max = maxGames.takeIf { it != Int.MAX_VALUE },
+        ).take(maxGames).collect { game ->
             val pgn = game.pgn ?: return@collect
             val record = runCatching { parser.parse(pgn, Platform.LICHESS, user = username) }.getOrNull()
                 ?: return@collect

@@ -73,11 +73,12 @@ class LichessApi(
      * Streams the games export as NDJSON so a 10,000+ game history never has to be held
      * in memory at once. Reuses cloud evals embedded in the PGN comments.
      */
-    fun games(username: String, since: Long? = null): Flow<LichessGame> = flow {
+    fun games(username: String, since: Long? = null, max: Int? = null): Flow<LichessGame> = flow {
         rateLimiter.waitTurn()
         val url = buildString {
             append("$BASE/games/user/${username.trim()}?pgnInJson=true&clocks=true&evals=true&opening=true&sort=desc")
             since?.let { append("&since=$it") }
+            max?.let { append("&max=$it") }
         }
         val response = client.get(url) {
             header("User-Agent", USER_AGENT)

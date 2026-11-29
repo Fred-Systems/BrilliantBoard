@@ -1,6 +1,7 @@
 package com.fredsystems.brilliantboard.di
 
 import androidx.room.Room
+import com.fredsystems.brilliantboard.data.local.ANALYSIS_MIGRATION_1_2
 import com.fredsystems.brilliantboard.data.local.AppDatabase
 import com.fredsystems.brilliantboard.data.remote.ChessComApi
 import com.fredsystems.brilliantboard.data.remote.ETagCache
@@ -67,6 +68,7 @@ val appModule = module {
 
     single {
         Room.databaseBuilder(androidContext(), AppDatabase::class.java, "brilliantboard.db")
+            .addMigrations(ANALYSIS_MIGRATION_1_2)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -74,8 +76,9 @@ val appModule = module {
     single { get<AppDatabase>().gameDao() }
     single { get<AppDatabase>().ratingDao() }
     single { get<AppDatabase>().syncStateDao() }
+    single { get<AppDatabase>().analysisDao() }
 
-    single { ChessRepository(get(), get()) }
+    single { ChessRepository(get(), get(), get(), get()) }
     single { SettingsRepository(androidContext()) }
     single { SyncEngine(get(), get(), get(), get(), get(), get(), get()) }
     single { SmartSearchRepository(get(), get(), get(), get()) }
@@ -83,7 +86,7 @@ val appModule = module {
     single { StockfishEngine(androidContext()) }
     single { MoveSounds(androidContext()) }
 
-    viewModel { HomeViewModel(get(), get()) }
+    viewModel { HomeViewModel(get(), get(), get(), androidContext()) }
     viewModel { MyProfileViewModel(get(), get()) }
     viewModel { ScoutViewModel(get(), get(), get()) }
     viewModel { ReviewViewModel(get(), get()) }

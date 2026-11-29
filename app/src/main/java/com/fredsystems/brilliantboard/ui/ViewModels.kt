@@ -1,5 +1,6 @@
 package com.fredsystems.brilliantboard.ui
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.fredsystems.brilliantboard.data.remote.MoveFrequencyLocal
@@ -10,12 +11,15 @@ import com.fredsystems.brilliantboard.data.repository.SettingsRepository
 import com.fredsystems.brilliantboard.data.repository.SmartSearchRepository
 import com.fredsystems.brilliantboard.data.repository.PlayerSuggestion
 import com.fredsystems.brilliantboard.data.repository.SyncEngine
+import com.fredsystems.brilliantboard.data.repository.SyncGameLimits
+import com.fredsystems.brilliantboard.data.work.BackgroundScheduler
 import com.fredsystems.brilliantboard.domain.chess.ChessMove
 import com.fredsystems.brilliantboard.domain.chess.Position
 import com.fredsystems.brilliantboard.domain.model.GameRecord
 import com.fredsystems.brilliantboard.domain.model.GameReviewReport
 import com.fredsystems.brilliantboard.domain.model.Platform
 import com.fredsystems.brilliantboard.domain.model.PlayerProfile
+import com.fredsystems.brilliantboard.domain.model.SavedAnalysis
 import com.fredsystems.brilliantboard.domain.model.Side
 import com.fredsystems.brilliantboard.domain.model.TimeClass
 import com.fredsystems.brilliantboard.domain.review.GameReviewEngine
@@ -41,6 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -89,23 +94,33 @@ data class HomeState(
 class HomeViewModel(
     private val sync: SyncEngine,
     private val repo: ChessRepository,
+    private val settings: SettingsRepository,
+    private val context: Context,
 ) : ViewModel() {
     private val _state = MutableStateFlow(HomeState())
     val state: StateFlow<HomeState> = _state.asStateFlow()
 
-    init { refresh() }
+    init {
+        refresh()
+        viewModelScope.launch {
+            sync.observeOwnAccounts().collect { accounts ->
+                val counts = accounts.map { account -> runCatching { repo.count(account.username) }.getOrDefault(0) }
+                _state.update { it.copy(accounts = accounts, totalGames = counts.sum()) }
+            }
+        }
+    }
 
     fun refresh() {
         viewModelScope.launch {
             runCatching {
                 val accounts = sync.ownAccounts()
-                val count = accounts.sumOf { repo.count(it.username) }
+                val count = accounts.sumOf { runCatching { repo.count(it.username) }.getOrDefault(0) }
                 _state.update { it.copy(accounts = accounts, totalGames = count) }
             }.onFailure { _state.update { it.copy(message = it.message) } }
         }
     }
 
-    fun link(username: String, platform: Platform) {
+    fun link(username: String, platform: Platform, gameLimit: Int) {
         viewModelScope.launch {
             _state.update { it.copy(busy = true, message = null) }
             val linked = runCatching { sync.linkOwnAccount(username, platform) }
@@ -118,32 +133,29 @@ class HomeViewModel(
                 }
                 return@launch
             }
-            val synced = runCatching { sync.sync(username, platform) }
+            runCatching { settings.setSyncGameLimit(gameLimit) }
+            BackgroundScheduler.enqueueNow(context)
+            val label = SyncGameLimits.label(gameLimit)
             _state.update {
                 it.copy(
                     busy = false,
-                    message = synced.fold(
-                        onSuccess = { result -> "Imported ${result.gamesImported} games from ${platform.label}" },
-                        onFailure = { error ->
-                            "Account linked, but game sync was incomplete (${error.message ?: "network error"}). " +
-                                "Use Sync all to retry."
-                        },
-                    ),
+                    message = "$username linked. Syncing $label games in the background — " +
+                        "you can leave the app. Your 10 newest games are analysed automatically.",
                 )
             }
-            refresh()
         }
     }
 
     fun syncAll() {
         viewModelScope.launch {
-            _state.update { it.copy(busy = true) }
-            var total = 0
-            sync.ownAccounts().forEach { account ->
-                runCatching { total += sync.sync(account.username, account.platform).gamesImported }
+            BackgroundScheduler.enqueueNow(context)
+            _state.update {
+                it.copy(
+                    busy = false,
+                    message = "Sync and analysis are running in the background. " +
+                        "You can leave the app; saved reviews appear automatically.",
+                )
             }
-            _state.update { it.copy(busy = false, message = "Synced $total new games") }
-            refresh()
         }
     }
 }
@@ -294,19 +306,28 @@ class ScoutViewModel(
     fun setPlatform(platform: Platform) = _state.update { it.copy(platform = platform) }
 
     fun search() {
-        val query = _state.value.query.trim()
+        val current = _state.value
+        startScout(current.query.trim(), current.platform)
+    }
+
+    /** Auto-scouts the exact user returned by smart search, avoiding a second fuzzy lookup. */
+    fun searchFromSuggestion(suggestion: PlayerSuggestion) {
+        _state.update { it.copy(query = suggestion.username, platform = suggestion.platform) }
+        startScout(suggestion.username, suggestion.platform)
+    }
+
+    private fun startScout(query: String, platform: Platform) {
         if (query.isBlank()) return
-        val platform = _state.value.platform
         viewModelScope.launch {
             _state.update { it.copy(busy = true, message = null, profile = null, dossier = null) }
             runCatching {
                 val profile = sync.fetchProfile(query, platform)
-                    ?: error("Player not found on ${platform.label}")
+                    ?: error("Player not found on ${platform.label}. Try the other platform or check the spelling.")
                 val allGames = sync.scoutGames(query, platform)
                 val games = allGames.take(250)
                 val own = sync.ownAccounts().map { it.username.lowercase() }.toSet()
                 val dossier = withContext(Dispatchers.Default) {
-                    OpponentGameplan.build(query, platform, games, own)
+                    OpponentGameplan.build(profile.username, platform, games, own)
                 }
                 _state.update {
                     it.copy(
@@ -356,6 +377,7 @@ data class ReviewState(
     val selected: GameRecord? = null,
     val analysedGameId: String? = null,
     val report: GameReviewReport? = null,
+    val savedAnalyses: List<SavedAnalysis> = emptyList(),
     val busy: Boolean = false,
     val progress: Float = 0f,
     val message: String? = null,
@@ -384,6 +406,19 @@ class ReviewViewModel(
     private val _state = MutableStateFlow(ReviewState())
     val state: StateFlow<ReviewState> = _state.asStateFlow()
 
+    init {
+        viewModelScope.launch {
+            repo.observeAnalyses().collect { analyses ->
+                _state.update { it.copy(savedAnalyses = analyses) }
+            }
+        }
+    }
+
+    fun openSaved(gameId: String) = viewModelScope.launch {
+        val game = runCatching { repo.findGame(gameId) }.getOrNull() ?: return@launch
+        select(game)
+    }
+
     fun load(username: String) {
         viewModelScope.launch {
             val games = repo.observeGames(username).first()
@@ -411,7 +446,20 @@ class ReviewViewModel(
                 arrows = emptyList(),
             )
         }
-        if (_state.value.analysedGameId != game.id) analyse(12, 3)
+        viewModelScope.launch {
+            val saved = runCatching { repo.analysisFor(game.id) }.getOrNull()
+            if (saved != null && _state.value.selected?.id == game.id) {
+                _state.update {
+                    it.copy(
+                        report = saved.report,
+                        analysedGameId = game.id,
+                        message = "Loaded a saved local analysis",
+                    )
+                }
+            } else if (_state.value.analysedGameId != game.id) {
+                analyse(12, 3)
+            }
+        }
     }
 
     fun toggleFlip() = _state.update { it.copy(flipped = !it.flipped) }
@@ -446,11 +494,29 @@ class ReviewViewModel(
                     evaluator = evaluator,
                     depth = depth.coerceIn(12, 22),
                     multiPv = multiPv.coerceIn(1, 5),
-                    maxPlies = 120,
+                    maxPlies = Int.MAX_VALUE,
                     onProgress = { progress -> _state.update { it.copy(progress = progress) } },
                 )
+                val analysedDepth = depth.coerceIn(12, 22)
+                val analysedMultiPv = multiPv.coerceIn(1, 5)
+                runCatching {
+                    repo.saveAnalysis(
+                        gameId = game.id,
+                        ownerUsername = _state.value.selectedAccount.orEmpty(),
+                        report = report,
+                        pgnHash = game.pgn.hashCode(),
+                        depth = analysedDepth,
+                        multiPv = analysedMultiPv,
+                    )
+                }
                 _state.update {
-                    it.copy(busy = false, progress = 1f, report = report, analysedGameId = game.id)
+                    it.copy(
+                        busy = false,
+                        progress = 1f,
+                        report = report,
+                        analysedGameId = game.id,
+                        message = "Analysis saved locally — available any time",
+                    )
                 }
             }.onFailure { error ->
                 _state.update {
@@ -760,6 +826,7 @@ class SettingsViewModel(private val repository: SettingsRepository) : ViewModel(
     fun setBoardScale(scale: Float) = viewModelScope.launch { repository.setBoardScale(scale) }
     fun setSound(enabled: Boolean) = viewModelScope.launch { repository.setSound(enabled) }
     fun setDepth(depth: Int) = viewModelScope.launch { repository.setDepth(depth) }
+    fun setSyncGameLimit(limit: Int) = viewModelScope.launch { repository.setSyncGameLimit(limit) }
     fun setDynamic(enabled: Boolean) = viewModelScope.launch { repository.setDynamicColor(enabled) }
     fun setAutoUpdates(enabled: Boolean) = viewModelScope.launch { repository.setAutoUpdates(enabled) }
     fun setAccent(theme: String) = viewModelScope.launch { repository.setAccent(theme) }

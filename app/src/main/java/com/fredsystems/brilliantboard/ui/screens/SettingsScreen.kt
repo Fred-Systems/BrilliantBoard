@@ -3,6 +3,7 @@ package com.fredsystems.brilliantboard.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -39,6 +41,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.fredsystems.brilliantboard.BuildConfig
+import com.fredsystems.brilliantboard.data.repository.SyncGameLimits
+import com.fredsystems.brilliantboard.ui.HomeViewModel
 import com.fredsystems.brilliantboard.ui.SettingsViewModel
 import com.fredsystems.brilliantboard.ui.UpdateViewModel
 import com.fredsystems.brilliantboard.ui.board.PieceImage
@@ -52,6 +56,7 @@ import org.koin.androidx.compose.koinViewModel
 fun SettingsScreen(
     viewModel: SettingsViewModel = koinViewModel(),
     updateViewModel: UpdateViewModel = koinViewModel(),
+    homeViewModel: HomeViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
@@ -113,6 +118,37 @@ fun SettingsScreen(
                             label = { Text("$depth") },
                         )
                     }
+                }
+            }
+        }
+
+        item {
+            SectionCard(title = "Sync & background analysis") {
+                Text(
+                    "Games checked per account: ${SyncGameLimits.label(settings.syncGameLimit)}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    SyncGameLimits.presets.forEach { limit ->
+                        FilterChip(
+                            selected = settings.syncGameLimit == limit,
+                            onClick = { viewModel.setSyncGameLimit(limit) },
+                            label = { Text(SyncGameLimits.label(limit)) },
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "More games take longer to sync, but syncing runs in the background. " +
+                        "The 10 newest games of every account are re-analysed automatically and " +
+                        "all reviews are stored on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = { homeViewModel.syncAll() }, Modifier.fillMaxWidth()) {
+                    Text("Sync all in background")
                 }
             }
         }
