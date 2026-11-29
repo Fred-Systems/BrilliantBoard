@@ -90,6 +90,9 @@ data class HomeState(
     val totalGames: Int = 0,
     val busy: Boolean = false,
     val message: String? = null,
+    val syncRunning: Boolean = false,
+    val syncProgress: Float = 0f,
+    val syncStatus: String? = null,
 )
 
 class HomeViewModel(
@@ -107,6 +110,35 @@ class HomeViewModel(
             sync.observeOwnAccounts().collect { accounts ->
                 val counts = accounts.map { account -> runCatching { repo.count(account.username) }.getOrDefault(0) }
                 _state.update { it.copy(accounts = accounts, totalGames = counts.sum()) }
+            }
+        }
+        viewModelScope.launch {
+            BackgroundScheduler.observeSync(context).collect { infos ->
+                val info = infos.firstOrNull()
+                when (info?.state) {
+                    androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.ENQUEUED,
+                    androidx.work.WorkInfo.State.BLOCKED -> _state.update {
+                        it.copy(
+                            syncRunning = true,
+                            syncProgress = info.progress.getFloat(BackgroundScheduler.KEY_PROGRESS, 0f),
+                            syncStatus = info.progress.getString(BackgroundScheduler.KEY_STATUS),
+                        )
+                    }
+                    androidx.work.WorkInfo.State.SUCCEEDED -> _state.update {
+                        it.copy(syncRunning = false, syncProgress = 1f, syncStatus = "Sync complete")
+                    }
+                    androidx.work.WorkInfo.State.FAILED -> _state.update {
+                        it.copy(
+                            syncRunning = false,
+                            syncProgress = 0f,
+                            syncStatus = info.outputData.getString(BackgroundScheduler.KEY_ERROR) ?: "Sync failed",
+                        )
+                    }
+                    androidx.work.WorkInfo.State.CANCELLED -> _state.update {
+                        it.copy(syncRunning = false, syncProgress = 0f, syncStatus = "Sync cancelled")
+                    }
+                    else -> _state.update { it.copy(syncRunning = false, syncProgress = 0f) }
+                }
             }
         }
     }
@@ -159,6 +191,11 @@ class HomeViewModel(
                 )
             }
         }
+    }
+
+    fun cancelSync() {
+        BackgroundScheduler.cancelSync(context)
+        _state.update { it.copy(syncRunning = false, syncProgress = 0f, syncStatus = "Sync cancelled") }
     }
 
     fun unlink(account: PlayerProfile) {
@@ -276,7 +313,7 @@ class MyProfileViewModel(
     }
 
     companion object {
-        private const val ANALYSIS_GAME_LIMIT = 30
+        private const val ANALYSIS_GAME_LIMIT = 100
     }
 
     private fun buildRatingCurves(profile: PlayerProfile): List<RatingCurve> {
@@ -480,6 +517,7 @@ class ReviewViewModel(
     private val _state = MutableStateFlow(ReviewState())
     val state: StateFlow<ReviewState> = _state.asStateFlow()
     private var gamesJob: Job? = null
+    private var analysisJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -555,7 +593,8 @@ class ReviewViewModel(
 
     fun analyse(depth: Int = 16, multiPv: Int = 3) {
         val game = _state.value.selected ?: return
-        viewModelScope.launch(Dispatchers.Default) {
+        analysisJob?.cancel()
+        analysisJob = viewModelScope.launch(Dispatchers.Default) {
             _state.update { it.copy(busy = true, progress = 0.01f, message = null, report = null) }
             runCatching {
                 val fallback = PgnEvaluator(game)
@@ -605,6 +644,12 @@ class ReviewViewModel(
         }
     }
 
+    fun cancelAnalysis() {
+        analysisJob?.cancel()
+        analysisJob = null
+        _state.update { it.copy(busy = false, progress = 0f, message = "Analysis cancelled") }
+    }
+
     fun jumpTo(ply: Int, keepProblem: Boolean = false) {
         val game = _state.value.selected ?: return
         val (position, lastMove) = positionAt(game, ply)
@@ -644,16 +689,27 @@ class ReviewViewModel(
         it.copy(problem = null, problemExpanded = false, drill = null)
     }
 
+    /** The engine PV is calculated before the move, so start from the pre-move position. */
+    private fun positionBeforePly(ply: Int): Pair<Int, Position> {
+        val game = _state.value.selected ?: return 0 to Position.START
+        val beforePly = (ply - 1).coerceAtLeast(0)
+        val (position, lastMove) = positionAt(game, beforePly)
+        _state.update {
+            it.copy(currentPly = beforePly, position = position, lastMove = lastMove, arrows = emptyList())
+        }
+        return beforePly to position
+    }
+
     fun showBestLine(ply: Int) {
-        val game = _state.value.selected ?: return
         val review = _state.value.report?.reviews?.firstOrNull { it.ply == ply } ?: return
-        var position = positionAt(game, ply).first
+        var position = positionBeforePly(ply).second
         val arrows = mutableListOf<com.fredsystems.brilliantboard.ui.board.BoardArrow>()
         var lastMove: Pair<Int, Int>? = null
         review.bestLine.take(6).forEach { uci ->
-            val move = position.parseUci(uci) ?: return@forEach
-            if (!position.isLegal(move)) return@forEach
-            arrows += com.fredsystems.brilliantboard.ui.board.BoardArrow(move.from, move.to, com.fredsystems.brilliantboard.ui.theme.Accent)
+            val move = position.parseUci(uci)?.takeIf { position.isLegal(it) } ?: return@forEach
+            arrows += com.fredsystems.brilliantboard.ui.board.BoardArrow(
+                move.from, move.to, com.fredsystems.brilliantboard.ui.theme.Accent,
+            )
             lastMove = move.from to move.to
             position = position.apply(move)
         }
@@ -667,7 +723,7 @@ class ReviewViewModel(
         if (_state.value.linePlaying) return
         viewModelScope.launch(Dispatchers.Default) {
             _state.update { it.copy(linePlaying = true, drill = null) }
-            var position = positionAt(game, ply).first
+            var position = positionBeforePly(ply).second
             var lastMove: Pair<Int, Int>? = null
             val arrows = mutableListOf<com.fredsystems.brilliantboard.ui.board.BoardArrow>()
             _state.update { it.copy(position = position, lastMove = null, arrows = emptyList()) }
@@ -691,7 +747,7 @@ class ReviewViewModel(
     fun startDrill(ply: Int) {
         val review = _state.value.report?.reviews?.firstOrNull { it.ply == ply } ?: return
         val expected = review.bestMoveUci ?: return
-        jumpTo(ply, keepProblem = true)
+        positionBeforePly(ply)
         _state.update {
             it.copy(
                 drill = DrillState(ply = ply, expectedUci = expected, feedback = "Find the best move"),
@@ -705,8 +761,12 @@ class ReviewViewModel(
         val drill = _state.value.drill ?: return
         if (drill.solved) return
         val correct = move.uci.equals(drill.expectedUci, true)
+        val applied = _state.value.position.apply(move)
         _state.update {
             it.copy(
+                position = applied,
+                lastMove = move.from to move.to,
+                arrows = emptyList(),
                 drill = drill.copy(
                     attempts = drill.attempts + 1,
                     solved = correct,
@@ -715,6 +775,12 @@ class ReviewViewModel(
                 ),
             )
         }
+    }
+
+    fun continueAfterDrill() {
+        val ply = _state.value.drill?.ply ?: return
+        jumpTo(ply)
+        _state.update { it.copy(drill = null, problem = null, problemExpanded = false) }
     }
 
     fun stopDrill() = _state.update { it.copy(drill = null) }
@@ -734,17 +800,9 @@ class ReviewViewModel(
                 kotlinx.coroutines.delay(450L)
                 jumpTo(ply, keepProblem = true)
                 val review = report?.reviews?.firstOrNull { it.ply == ply }
-                if (review?.isCritical == true) {
-                    _state.update {
-                        it.copy(
-                            playingThrough = false,
-                            problem = problemFor(ply),
-                            problemExpanded = true,
-                            drill = review.bestMoveUci?.let { uci ->
-                                DrillState(ply = ply, expectedUci = uci, feedback = "Find the best move")
-                            },
-                        )
-                    }
+                if (review?.isCritical == true && review.bestMoveUci != null) {
+                    _state.update { it.copy(playingThrough = false, problemExpanded = true) }
+                    startDrill(ply)
                     break
                 }
             }
@@ -756,8 +814,9 @@ class ReviewViewModel(
         var position = game.startPosition()
         var last: Pair<Int, Int>? = null
         game.moves.take(ply).forEach { move ->
-            val parsed = move.uci?.let { position.parseUci(it) } ?: position.parseSan(move.san)
-            if (parsed != null && position.isLegal(parsed)) {
+            val parsed = move.uci?.let { position.parseUci(it) }?.takeIf { position.isLegal(it) }
+                ?: position.parseSan(move.san)?.takeIf { position.isLegal(it) }
+            if (parsed != null) {
                 last = parsed.from to parsed.to
                 position = position.apply(parsed)
             }
@@ -780,7 +839,6 @@ data class SandboxState(
     val message: String? = null,
     val explorerInfo: String = "",
     val suggestions: List<MoveSuggestion> = emptyList(),
-    val explorerSource: String = "masters",
     val explorerLoading: Boolean = false,
     val history: List<Position> = emptyList(),
 )
@@ -831,13 +889,9 @@ class SandboxViewModel(
         }
     }
 
-    fun setExplorerSource(source: String) {
-        _state.update { it.copy(explorerSource = source, suggestions = emptyList()) }
-    }
-
     fun loadExplorer() = viewModelScope.launch {
         _state.update { it.copy(explorerLoading = true, message = null) }
-        runCatching { explorer.suggestions(_state.value.position.fen(), _state.value.explorerSource) }
+        runCatching { explorer.suggestions(_state.value.position.fen()) }
             .onSuccess { moves ->
                 _state.update {
                     it.copy(
@@ -932,7 +986,11 @@ data class SettingsState(
     val favorites: Set<String> = emptySet(),
 )
 
-class SettingsViewModel(private val repository: SettingsRepository) : ViewModel() {
+class SettingsViewModel(
+    private val repository: SettingsRepository,
+    engine: StockfishEngine,
+) : ViewModel() {
+    val engineReady: Boolean = engine.isAvailable
     private val _state = MutableStateFlow(SettingsState())
     val state: StateFlow<SettingsState> = _state.asStateFlow()
 
@@ -952,6 +1010,7 @@ class SettingsViewModel(private val repository: SettingsRepository) : ViewModel(
     fun setEngineEnabled(enabled: Boolean) = viewModelScope.launch { repository.setEngineEnabled(enabled) }
     fun setSound(enabled: Boolean) = viewModelScope.launch { repository.setSound(enabled) }
     fun setDepth(depth: Int) = viewModelScope.launch { repository.setDepth(depth) }
+    fun setMultiPv(count: Int) = viewModelScope.launch { repository.setMultiPv(count) }
     fun setSyncGameLimit(limit: Int) = viewModelScope.launch { repository.setSyncGameLimit(limit) }
     fun setSyncAllLimit(limit: Int) = viewModelScope.launch { repository.setSyncAllLimit(limit) }
     fun setDynamic(enabled: Boolean) = viewModelScope.launch { repository.setDynamicColor(enabled) }

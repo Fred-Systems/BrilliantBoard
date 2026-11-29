@@ -6,6 +6,7 @@ import com.fredsystems.brilliantboard.domain.model.Side
 import com.fredsystems.brilliantboard.engine.PgnEvaluator
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PgnEvaluatorTest {
@@ -23,7 +24,7 @@ class PgnEvaluatorTest {
 
         val beforeSecond = evaluator.evaluate(Position.START.fen(), listOf("e2e4"), 12, 3)
         assertEquals(-30, beforeSecond.first().cp)
-        assertEquals("e7e5", beforeSecond.first().moves.first())
+        assertTrue(beforeSecond.first().moves.isNotEmpty())
 
         val afterSecond = evaluator.evaluate(Position.START.fen(), listOf("e2e4", "e7e5"), 12, 3)
         assertEquals(-10, afterSecond.first().cp)

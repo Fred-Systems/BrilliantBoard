@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -31,7 +30,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.fredsystems.brilliantboard.data.remote.ExplorerApi
 import com.fredsystems.brilliantboard.data.remote.MoveSuggestion
 import com.fredsystems.brilliantboard.ui.SandboxViewModel
 import com.fredsystems.brilliantboard.ui.SettingsViewModel
@@ -88,17 +86,7 @@ fun SandboxScreen(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
-                Text("Lichess opening book", style = MaterialTheme.typography.titleSmall)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExplorerApi.SOURCES.forEach { source ->
-                        FilterChip(
-                            selected = state.explorerSource == source,
-                            onClick = { viewModel.setExplorerSource(source) },
-                            label = { Text(source.replaceFirstChar { it.uppercase() }) },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
+                Text("Lichess masters opening book", style = MaterialTheme.typography.titleSmall)
                 Button(onClick = { viewModel.loadExplorer() }, Modifier.fillMaxWidth()) {
                     Text(if (state.explorerLoading) "Loading…" else "Explore this position")
                 }

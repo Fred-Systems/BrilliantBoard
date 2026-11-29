@@ -128,10 +128,11 @@ class SyncEngine(
                 val records = games.take(maxGames - imported).mapNotNull { game ->
                     runCatching { game.toRecord(username, url) }.getOrNull()
                 }
-                if (records.isNotEmpty()) {
-                    gameDao.upsertAll(records.map { it.toEntity(username.lowercase()) })
+                val unique = records.distinctBy { it.id }
+                if (unique.isNotEmpty()) {
+                    gameDao.upsertAll(unique.map { it.toEntity(username.lowercase()) })
                 }
-                imported += records.size
+                imported += unique.size
             }.onFailure {
                 // A single bad month must not abort the whole import.
             }
@@ -174,6 +175,7 @@ class SyncEngine(
                     Platform.LICHESS,
                     user = username,
                     fallbackId = "${Platform.LICHESS.name}:${game.id ?: pgn.hashCode()}",
+                    preferredId = game.id?.let { "${Platform.LICHESS.name}:$it" },
                 )
             }.getOrNull() ?: return@collect
             batch += record
@@ -192,7 +194,13 @@ class SyncEngine(
 
     private fun ChessComGame.toRecord(username: String, archiveUrl: String): GameRecord? {
         val pgn = pgn ?: return null
-        return parser.parse(pgn, Platform.CHESS_COM, user = username, fallbackId = url ?: "$archiveUrl:$endTime")
+        return parser.parse(
+            pgn,
+            Platform.CHESS_COM,
+            user = username,
+            fallbackId = url ?: "$archiveUrl:$endTime",
+            preferredId = url?.let { "${Platform.CHESS_COM.name}:$it" },
+        )
     }
 
     private fun archiveEnd(url: String): Long {
@@ -230,6 +238,7 @@ class SyncEngine(
                                     Platform.LICHESS,
                                     user = username,
                                     fallbackId = "${Platform.LICHESS.name}:${entry.id ?: pgn.hashCode()}",
+                                    preferredId = entry.id?.let { "${Platform.LICHESS.name}:$it" },
                                 )
                             }.getOrNull()?.let { games += it }
                         }

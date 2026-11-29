@@ -21,6 +21,10 @@ move classification, and an interactive Compose chessboard.
   always allows saving the latest APK to device Downloads.
 
 ### Import & sync
+- Chess.com games are keyed by their unique game URL rather than the constant `[Site "Chess.com"]`
+  tag, so all imported games are retained and a repair migration restores databases affected by
+  the earlier single-game collapse. Sync progress is visible in Home and Settings, and can be
+  cancelled.
 - Choose how many games to check when linking an account or scouting an opponent:
   50/100/200/300/400/500 (default)/1000/All or a custom number. "Sync all" defaults to the
   latest 50 games and is separately configurable. More games take longer, but sync and dossier
@@ -76,9 +80,11 @@ PGN import now handles compact move numbers, NAGs, annotation suffixes, pinned-p
 disambiguation and FEN-tag starts, so replay matches the real game. Scouting fetches opponent
 games directly and never stores them as your own. Every analysis is deduplicated before display.
 Reports (player, dossier and game review) can be printed or saved as PDF from each screen.
-Settings add a wide app-density range, a wider board-size range, and an engine toggle that is on
-by default; the sandbox opening book sits directly under the board. Linked accounts can be
-removed at any time from Home.
+Settings add a wide app-density range, a wider board-size range, an engine toggle that is on by
+default, MultiPV control and an engine-ready indicator. Diagnostics support a full history and
+clear/delete actions. The sandbox opening book uses the Lichess masters database only and sits
+directly under the board. Linked accounts can be removed at any time from Home; the review picker
+can filter to analysed games and show live sync progress.
 
 ## Building
 

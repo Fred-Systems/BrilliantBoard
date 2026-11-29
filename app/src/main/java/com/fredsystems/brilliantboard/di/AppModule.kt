@@ -4,6 +4,7 @@ import androidx.room.Room
 import com.fredsystems.brilliantboard.data.local.ANALYSIS_MIGRATION_1_2
 import com.fredsystems.brilliantboard.data.local.AppDatabase
 import com.fredsystems.brilliantboard.data.local.DOSSIER_MIGRATION_2_3
+import com.fredsystems.brilliantboard.data.local.GAME_ID_MIGRATION_3_4
 import com.fredsystems.brilliantboard.data.remote.ChessComApi
 import com.fredsystems.brilliantboard.data.remote.ETagCache
 import com.fredsystems.brilliantboard.data.remote.ExplorerApi
@@ -69,7 +70,7 @@ val appModule = module {
 
     single {
         Room.databaseBuilder(androidContext(), AppDatabase::class.java, "brilliantboard.db")
-            .addMigrations(ANALYSIS_MIGRATION_1_2, DOSSIER_MIGRATION_2_3)
+            .addMigrations(ANALYSIS_MIGRATION_1_2, DOSSIER_MIGRATION_2_3, GAME_ID_MIGRATION_3_4)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -93,7 +94,7 @@ val appModule = module {
     viewModel { ScoutViewModel(get(), get(), get(), androidContext()) }
     viewModel { ReviewViewModel(get(), get(), get()) }
     viewModel { SandboxViewModel(get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(get()) }
+    viewModel { SettingsViewModel(get(), get()) }
     viewModel { SearchViewModel(get(), get()) }
     viewModel { UpdateViewModel(get()) }
 }

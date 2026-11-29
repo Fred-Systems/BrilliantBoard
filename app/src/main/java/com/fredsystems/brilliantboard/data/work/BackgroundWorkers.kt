@@ -40,6 +40,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         runCatching {
             if (isStopped) return@withContext Result.failure()
+            setProgress(workDataOf(BackgroundScheduler.KEY_PROGRESS to 0.05f, BackgroundScheduler.KEY_STATUS to "Preparing…"))
             sync.cleanupNonOwnData()
             val accounts = sync.ownAccounts()
             if (accounts.isNotEmpty()) {
@@ -51,13 +52,31 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 } else {
                     com.fredsystems.brilliantboard.data.repository.SyncGameLimits.effective(requested)
                 }
-                accounts.forEach { account ->
+                accounts.forEachIndexed { index, account ->
                     if (isStopped) return@withContext Result.failure()
+                    setProgress(
+                        workDataOf(
+                            BackgroundScheduler.KEY_PROGRESS to (0.1f + 0.8f * index / accounts.size),
+                            BackgroundScheduler.KEY_STATUS to "Syncing ${account.username}…",
+                        )
+                    )
                     runCatching { sync.sync(account.username, account.platform, limit) }
+                    setProgress(
+                        workDataOf(
+                            BackgroundScheduler.KEY_PROGRESS to (0.1f + 0.8f * (index + 1) / accounts.size),
+                            BackgroundScheduler.KEY_STATUS to "Synced ${account.username}",
+                        )
+                    )
                 }
+                setProgress(
+                    workDataOf(
+                        BackgroundScheduler.KEY_PROGRESS to 0.95f,
+                        BackgroundScheduler.KEY_STATUS to "Scheduling analysis…",
+                    )
+                )
                 BackgroundScheduler.enqueueAnalysis(applicationContext)
             }
-            Result.success()
+            Result.success(workDataOf(BackgroundScheduler.KEY_PROGRESS to 1f, BackgroundScheduler.KEY_STATUS to "Complete"))
         }.getOrDefault(Result.retry())
     }
 }
@@ -148,6 +167,7 @@ object BackgroundScheduler {
     const val KEY_SCOUT_KEY = "scout_key"
     const val KEY_PROGRESS = "progress"
     const val KEY_ERROR = "error"
+    const val KEY_STATUS = "status"
 
     private const val PERIODIC_SYNC = "brilliantboard_periodic_sync"
     private const val SYNC_NOW = "brilliantboard_sync_now"
@@ -161,7 +181,6 @@ object BackgroundScheduler {
             .build()
         val periodic = PeriodicWorkRequestBuilder<SyncWorker>(12, TimeUnit.HOURS)
             .setConstraints(constraints)
-            .setInputData(workDataOf(KEY_GAME_LIMIT to com.fredsystems.brilliantboard.data.repository.SyncGameLimits.SYNC_ALL_DEFAULT))
             .build()
         WorkManager.getInstance(context.applicationContext)
             .enqueueUniquePeriodicWork(PERIODIC_SYNC, ExistingPeriodicWorkPolicy.KEEP, periodic)
@@ -175,9 +194,7 @@ object BackgroundScheduler {
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(constraints)
             .setInputData(
-                workDataOf(
-                    KEY_GAME_LIMIT to (gameLimit ?: com.fredsystems.brilliantboard.data.repository.SyncGameLimits.SYNC_ALL_DEFAULT),
-                )
+                if (gameLimit == null) workDataOf() else workDataOf(KEY_GAME_LIMIT to gameLimit)
             )
             .build()
         WorkManager.getInstance(context.applicationContext)
@@ -219,4 +236,7 @@ object BackgroundScheduler {
 
     fun observeScout(context: Context): Flow<List<WorkInfo>> =
         WorkManager.getInstance(context.applicationContext).getWorkInfosForUniqueWorkFlow(SCOUT_NOW)
+
+    fun observeSync(context: Context): Flow<List<WorkInfo>> =
+        WorkManager.getInstance(context.applicationContext).getWorkInfosForUniqueWorkFlow(SYNC_NOW)
 }

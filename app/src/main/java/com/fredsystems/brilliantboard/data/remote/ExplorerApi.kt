@@ -16,27 +16,23 @@ data class MoveSuggestion(
     val drawPercent: Float,
     val blackPercent: Float,
     val sampleSize: Int,
-    val source: String,
+    val source: String = "masters",
     val openingName: String = "",
 )
 
 class ExplorerApi(private val client: HttpClient, private val json: Json) {
-    suspend fun explore(fen: String, source: String = "masters"): ExplorerResponse = runCatching {
-        client.get("https://explorer.lichess.ovh/$source") {
+    suspend fun explore(fen: String): ExplorerResponse = runCatching {
+        client.get("https://explorer.lichess.ovh/masters") {
             parameter("fen", fen)
             parameter("topGames", 0)
             parameter("recentGames", 0)
         }.body<ExplorerResponse>()
     }.getOrDefault(ExplorerResponse())
 
-    suspend fun suggestions(fen: String, source: String = "masters"): List<MoveSuggestion> {
-        val response = explore(fen, source)
+    suspend fun suggestions(fen: String): List<MoveSuggestion> {
+        val response = explore(fen)
         val opening = response.opening?.name.orEmpty()
-        return response.moves.map { it.toSuggestion(source, opening) }
-    }
-
-    companion object {
-        val SOURCES = listOf("masters", "lichess")
+        return response.moves.map { it.toSuggestion(opening) }
     }
 
     /** Blends explorer statistics with a local repertoire frequency overlay. */
@@ -55,7 +51,7 @@ class ExplorerApi(private val client: HttpClient, private val json: Json) {
 
 data class MoveFrequencyLocal(val games: Int, val winPercent: Float)
 
-private fun ExplorerMove.toSuggestion(source: String, openingName: String): MoveSuggestion {
+private fun ExplorerMove.toSuggestion(openingName: String): MoveSuggestion {
     val total = (white + draw + black).coerceAtLeast(1)
     return MoveSuggestion(
         san = san,
@@ -64,7 +60,7 @@ private fun ExplorerMove.toSuggestion(source: String, openingName: String): Move
         drawPercent = draw * 100f / total,
         blackPercent = black * 100f / total,
         sampleSize = total,
-        source = source,
+        source = "masters",
         openingName = openingName,
     )
 }

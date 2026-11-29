@@ -18,7 +18,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -189,6 +191,18 @@ fun HomeScreen(
                     enabled = !state.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Sync all in background") }
+                if (state.syncRunning) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(state.syncStatus ?: "Syncing…", style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(
+                        progress = { state.syncProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.cancelSync() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Cancel sync") }
+                }
                 Spacer(Modifier.height(8.dp))
                 if (state.accounts.isEmpty()) {
                     EmptyState("Link a Chess.com or Lichess account to begin")
@@ -196,7 +210,18 @@ fun HomeScreen(
                     state.accounts.forEach { account ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text("${account.displayLabel} · ${account.platform.label}", Modifier.weight(1f))
+                            Column(Modifier.weight(1f)) {
+                                Text("${account.displayLabel} · ${account.platform.label}")
+                                if (account.lastSyncedAt > 0L) {
+                                    val age = System.currentTimeMillis() - account.lastSyncedAt
+                                    Text(
+                                        if (age < 60 * 60 * 1000) "Synced ${age / 60000}m ago"
+                                        else "Synced ${age / 3600000}h ago",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                             Text(account.ratings.values.sortedDescending().firstOrNull()?.toString() ?: "—")
                             Text(
                                 "✕",

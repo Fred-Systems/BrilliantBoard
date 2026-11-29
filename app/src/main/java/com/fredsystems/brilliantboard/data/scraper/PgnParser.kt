@@ -24,6 +24,7 @@ object PgnParser {
         platform: Platform,
         user: String? = null,
         fallbackId: String = "pgn-${pgn.hashCode()}",
+        preferredId: String? = null,
     ): GameRecord? {
         val tags = TAG_REGEX.findAll(pgn).associate { it.groupValues[1] to it.groupValues[2] }
         if (tags.isEmpty() && !pgn.contains(Regex("""\b(?:1\.|1\.\.\.)"""))) return null
@@ -97,8 +98,11 @@ object PgnParser {
         val result = GameResult.fromWhiteResult(tags["Result"] ?: inferResult(position, tags))
 
         return GameRecord(
-            id = tags["Site"]?.takeIf { it.length < 120 }?.let { "$platform:$it" }
-                ?: tags["GameId"]?.let { "$platform:$it" } ?: fallbackId,
+            id = preferredId?.takeIf { it.isNotBlank() }
+                ?: tags["GameId"]?.takeIf { it.isNotBlank() }?.let { "$platform:$it" }
+                ?: tags["Link"]?.takeIf { it.contains("://") }?.let { "$platform:$it" }
+                ?: tags["Site"]?.takeIf { it.contains("://") && it.length < 120 }?.let { "$platform:$it" }
+                ?: fallbackId,
             platform = platform,
             white = white,
             black = black,

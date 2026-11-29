@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.fredsystems.brilliantboard.domain.model.GameResult
 import com.fredsystems.brilliantboard.domain.model.MoveBadge
+import com.fredsystems.brilliantboard.domain.model.startPosition
 import com.fredsystems.brilliantboard.ui.HomeViewModel
 import com.fredsystems.brilliantboard.ui.ReviewViewModel
 import com.fredsystems.brilliantboard.ui.SettingsViewModel
@@ -66,6 +67,7 @@ fun ReviewScreen(
     var query by remember { mutableStateOf("") }
     var resultFilter by remember { mutableStateOf("ALL") }
     var favouritesOnly by remember { mutableStateOf(false) }
+    var analysedOnly by remember { mutableStateOf(false) }
     var visibleCount by remember { mutableStateOf(50) }
     var selectedYear by remember { mutableStateOf(0) }
     var selectedMonth by remember { mutableStateOf(0) }
@@ -81,6 +83,7 @@ fun ReviewScreen(
                 .get(java.util.Calendar.YEAR)
         }.distinct().sortedDescending()
     }
+    val analysedIds = state.savedAnalyses.map { it.report.gameId }.toSet()
     val filtered = state.games.filter { game ->
         val calendar = java.util.Calendar.getInstance().apply { timeInMillis = game.playedAt }
         val year = calendar.get(java.util.Calendar.YEAR)
@@ -90,9 +93,10 @@ fun ReviewScreen(
             game.opening?.name?.contains(query, true) == true || game.opening?.eco?.contains(query, true) == true
         val matchesResult = resultFilter == "ALL" || game.result.name == resultFilter
         val matchesFavourite = !favouritesOnly || game.id in settings.favorites
+        val matchesAnalysed = !analysedOnly || game.id in analysedIds
         val matchesDate = (selectedYear == 0 || selectedYear == year) &&
             (selectedMonth == 0 || selectedMonth == month)
-        matchesQuery && matchesResult && matchesFavourite && matchesDate
+        matchesQuery && matchesResult && matchesFavourite && matchesAnalysed && matchesDate
     }
 
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -128,6 +132,11 @@ fun ReviewScreen(
                         selected = favouritesOnly,
                         onClick = { favouritesOnly = !favouritesOnly },
                         label = { Text("★ Saved") },
+                    )
+                    FilterChip(
+                        selected = analysedOnly,
+                        onClick = { analysedOnly = !analysedOnly },
+                        label = { Text("✓ Analysed") },
                     )
                 }
                 Text("Year", style = MaterialTheme.typography.bodySmall)
@@ -188,6 +197,11 @@ fun ReviewScreen(
                         color = if (state.selected?.id == game.id) Accent else MaterialTheme.colorScheme.onSurface,
                     )
                     Text(
+                        if (game.id in analysedIds) "✓" else "",
+                        modifier = Modifier.padding(end = 4.dp),
+                        color = Good,
+                    )
+                    Text(
                         if (game.id in settings.favorites) "★" else "☆",
                         modifier = Modifier
                             .padding(horizontal = 6.dp)
@@ -237,8 +251,12 @@ fun ReviewScreen(
                 SectionCard(title = "${game.white} vs ${game.black} · ${game.timeClass.label}") {
                     val evalPoint = state.report?.evalGraph?.firstOrNull { it.ply >= state.currentPly }
                     val pointPly = evalPoint?.ply ?: 0
-                    val whiteToMoveAtPoint = pointPly == 0 || game.moves.getOrNull(pointPly - 1)?.side ==
-                        com.fredsystems.brilliantboard.domain.model.Side.WHITE
+                    val whiteToMoveAtPoint = if (pointPly == 0) {
+                        game.startPosition().whiteToMove
+                    } else {
+                        game.moves.getOrNull(pointPly - 1)?.side ==
+                            com.fredsystems.brilliantboard.domain.model.Side.BLACK
+                    }
                     val boardSize = (340 * settings.settings.boardScale).dp
                     val whiteCp = evalPoint?.cp?.let { if (whiteToMoveAtPoint) it else -it }
                     val whiteMate = evalPoint?.mate?.let { if (whiteToMoveAtPoint) it else -it }
@@ -256,7 +274,7 @@ fun ReviewScreen(
                                 flipped = state.flipped,
                                 lastMove = state.lastMove,
                                 arrows = state.arrows,
-                                showLegalMoves = false,
+                                showLegalMoves = state.drill != null && state.drill?.solved != true,
                                 boardSize = boardSize,
                                 onSquareClick = {},
                                 onMove = { move ->
@@ -328,15 +346,20 @@ fun ReviewScreen(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        state.report?.reviews?.firstOrNull { it.ply == state.currentPly && it.isCritical }
-                            ?.let { review ->
-                                Button(onClick = { viewModel.playLine(review.ply) }) {
-                                    Text(if (state.linePlaying) "Playing…" else "Show best line")
-                                }
-                                OutlinedButton(onClick = { viewModel.startDrill(review.ply) }) {
-                                    Text("Retry mistake")
-                                }
+                        val criticalReview = state.report?.reviews
+                            ?.firstOrNull { it.ply == state.currentPly && it.isCritical }
+                            ?: state.report?.reviews?.firstOrNull { it.isCritical }
+                        criticalReview?.let { review ->
+                            OutlinedButton(onClick = { viewModel.showBestLine(review.ply) }) {
+                                Text("Show best line")
                             }
+                            Button(onClick = { viewModel.playLine(review.ply) }) {
+                                Text(if (state.linePlaying) "Playing…" else "Play best line")
+                            }
+                            OutlinedButton(onClick = { viewModel.startDrill(review.ply) }) {
+                                Text("Retry mistake")
+                            }
+                        }
                     }
                     state.drill?.let { drill ->
                         Spacer(Modifier.height(6.dp))
@@ -345,7 +368,12 @@ fun ReviewScreen(
                             color = if (drill.solved) Good else MaterialTheme.colorScheme.tertiary,
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        OutlinedButton(onClick = { viewModel.stopDrill() }) { Text("Exit drill") }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (drill.solved) {
+                                Button(onClick = { viewModel.continueAfterDrill() }) { Text("Continue game") }
+                            }
+                            OutlinedButton(onClick = { viewModel.stopDrill() }) { Text("Exit drill") }
+                        }
                     }
                     Spacer(Modifier.height(2.dp))
                     com.fredsystems.brilliantboard.ui.common.MoveList(
@@ -403,6 +431,10 @@ fun ReviewScreen(
                     }
                     if (state.busy) {
                         LinearProgressIndicator(progress = { state.progress }, modifier = Modifier.fillMaxWidth())
+                        OutlinedButton(
+                            onClick = { viewModel.cancelAnalysis() },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("Cancel analysis") }
                     }
                     state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }

@@ -49,6 +49,8 @@ import com.fredsystems.brilliantboard.ui.board.PieceImage
 import com.fredsystems.brilliantboard.ui.common.SectionCard
 import com.fredsystems.brilliantboard.ui.theme.BoardTheme
 import com.fredsystems.brilliantboard.ui.theme.BoardThemes
+import com.fredsystems.brilliantboard.ui.theme.Danger
+import com.fredsystems.brilliantboard.ui.theme.Good
 import com.fredsystems.brilliantboard.ui.theme.PieceSets
 import org.koin.androidx.compose.koinViewModel
 
@@ -60,10 +62,15 @@ fun SettingsScreen(
 ) {
     val state by viewModel.state.collectAsState()
     val updateState by updateViewModel.state.collectAsState()
+    val homeState by homeViewModel.state.collectAsState()
     val settings = state.settings
     val context = LocalContext.current
     var syncAllLimit by remember { mutableStateOf(settings.syncAllLimit) }
     var syncAllLoaded by remember { mutableStateOf(false) }
+    var diagnosticsEpoch by remember { mutableStateOf(0) }
+    val crashHistory = remember(diagnosticsEpoch) {
+        com.fredsystems.brilliantboard.util.CrashLogger.history(context)
+    }
     LaunchedEffect(settings.syncAllLimit) {
         if (!syncAllLoaded) {
             syncAllLimit = settings.syncAllLimit
@@ -120,6 +127,12 @@ fun SettingsScreen(
                 ToggleRow("Use Stockfish (on by default)", settings.engineEnabled) {
                     viewModel.setEngineEnabled(it)
                 }
+                Text(
+                    if (viewModel.engineReady) "Stockfish binary: ready" else
+                        "Stockfish binary: missing — reviews use PGN/material estimates",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (viewModel.engineReady) Good else Danger,
+                )
                 Text("Search depth: ${settings.analysisDepth} (12–22)", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(12, 16, 18, 20, 22).forEach { depth ->
@@ -127,6 +140,17 @@ fun SettingsScreen(
                             selected = settings.analysisDepth == depth,
                             onClick = { viewModel.setDepth(depth) },
                             label = { Text("$depth") },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text("Lines (MultiPV): ${settings.multiPv}", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1, 3, 5).forEach { count ->
+                        FilterChip(
+                            selected = settings.multiPv == count,
+                            onClick = { viewModel.setMultiPv(count) },
+                            label = { Text("$count") },
                         )
                     }
                 }
@@ -192,8 +216,20 @@ fun SettingsScreen(
                 Button(onClick = {
                     viewModel.setSyncAllLimit(syncAllLimit)
                     homeViewModel.syncAll(syncAllLimit)
-                }, Modifier.fillMaxWidth()) {
+                }, Modifier.fillMaxWidth()                ) {
                     Text("Sync all in background")
+                }
+                if (homeState.syncRunning) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(homeState.syncStatus ?: "Syncing…", style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(
+                        progress = { homeState.syncProgress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = { homeViewModel.cancelSync() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Cancel sync") }
                 }
             }
         }
@@ -229,17 +265,37 @@ fun SettingsScreen(
 
         item {
             SectionCard(title = "Diagnostics") {
-                val crash = com.fredsystems.brilliantboard.util.CrashLogger.latest(context)
-                Text(
-                    if (crash == null) "No unexpected errors recorded." else "Last error:\n${crash}",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (crash != null) {
-                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                    Button(onClick = {
-                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(crash))
-                    }, Modifier.fillMaxWidth()) { Text("Copy diagnostics") }
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                if (crashHistory.isEmpty()) {
+                    Text("No unexpected errors recorded.", style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Recent errors (${crashHistory.size}):", style = MaterialTheme.typography.bodySmall)
+                    crashHistory.forEachIndexed { index, entry ->
+                        val date = java.text.SimpleDateFormat("MMM d, yyyy · HH:mm:ss", java.util.Locale.US)
+                            .format(java.util.Date(entry.timestampMillis))
+                        Spacer(Modifier.height(6.dp))
+                        Text("#${index + 1} · $date", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary)
+                        Text(entry.text, style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(entry.text))
+                            }) { Text("Copy") }
+                            OutlinedButton(onClick = {
+                                com.fredsystems.brilliantboard.util.CrashLogger.clearEntry(context, entry.name)
+                                diagnosticsEpoch++
+                            }) { Text("Delete") }
+                        }
+                    }
                 }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        com.fredsystems.brilliantboard.util.CrashLogger.clearAll(context)
+                        diagnosticsEpoch++
+                    },
+                    Modifier.fillMaxWidth(),
+                ) { Text("Clear all diagnostics") }
             }
         }
 

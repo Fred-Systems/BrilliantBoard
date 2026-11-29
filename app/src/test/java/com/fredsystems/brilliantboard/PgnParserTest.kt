@@ -125,6 +125,19 @@ class PgnParserTest {
     }
 
     @Test
+    fun chessComGamesWithConstantSiteGetUniqueIds() {
+        fun game(link: String) = """
+            [Event "Live Chess"][Site "Chess.com"][Link "$link"][White "A"][Black "B"][Result "1-0"]
+
+            1. e4 e5 2. Nf3 Nc6 1-0
+        """.trimIndent()
+        val first = PgnParser.parse(game("https://www.chess.com/game/live/1"), Platform.CHESS_COM)!!
+        val second = PgnParser.parse(game("https://www.chess.com/game/live/2"), Platform.CHESS_COM)!!
+        org.junit.Assert.assertNotEquals(first.id, second.id)
+        assertTrue(first.id.contains("chess.com/game/live/1"))
+    }
+
+    @Test
     fun detectsSacrificeOfAnAttackedPiece() {
         val pgn = """
             [Event "Sacrifice"][White "A"][Black "B"][Result "*"]

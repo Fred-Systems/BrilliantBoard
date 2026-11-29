@@ -35,7 +35,7 @@ fun GameRecord.toEntity(owner: String): GameEntity = GameEntity(
 
 fun GameEntity.toRecord(pgnParser: com.fredsystems.brilliantboard.data.scraper.PgnParser): GameRecord? {
     val parsed = pgn?.let {
-        pgnParser.parse(it, Platform.valueOf(platform), user = ownerUsername, fallbackId = id)
+        pgnParser.parse(it, Platform.valueOf(platform), user = ownerUsername, fallbackId = id, preferredId = id)
     }
     if (parsed != null) {
         return parsed.copy(
@@ -101,4 +101,5 @@ fun AccountEntity.toProfile(): PlayerProfile = PlayerProfile(
     avatarUrl = avatarUrl,
     country = country,
     isOwnAccount = isOwn,
+    lastSyncedAt = lastSyncedAt,
 )

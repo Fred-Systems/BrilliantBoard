@@ -111,6 +111,7 @@ data class PlayerProfile(
     val ratings: Map<TimeClass, Int> = emptyMap(),
     val ratingHistory: List<RatingPoint> = emptyList(),
     val isOwnAccount: Boolean = false,
+    val lastSyncedAt: Long = 0L,
 ) {
     val displayLabel: String get() = displayName?.takeIf { it.isNotBlank() } ?: username
 }

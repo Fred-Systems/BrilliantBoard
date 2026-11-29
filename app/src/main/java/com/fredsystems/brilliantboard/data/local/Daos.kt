@@ -133,7 +133,7 @@ interface ScoutDossierDao {
         AccountEntity::class, GameEntity::class, RatingEntity::class,
         SyncStateEntity::class, AnalysisEntity::class, ScoutDossierEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class AppDatabase : androidx.room.RoomDatabase() {
@@ -182,5 +182,13 @@ val DOSSIER_MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
             )"""
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS index_scout_dossiers_updatedAt ON scout_dossiers(updatedAt)")
+    }
+}
+
+val GAME_ID_MIGRATION_3_4 = object : androidx.room.migration.Migration(3, 4) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("DELETE FROM games WHERE id LIKE '%:Chess.com'")
+        db.execSQL("DELETE FROM analyses WHERE gameId LIKE '%:Chess.com'")
+        db.execSQL("DELETE FROM sync_state WHERE key LIKE 'CHESS_COM:%'")
     }
 }

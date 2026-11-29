@@ -32,7 +32,8 @@ class GameReviewEngineTest {
         val report = GameReviewEngine.analyse(game, FixedEvaluator(40), depth = 12, multiPv = 1)
 
         assertEquals(2, report.reviews.size)
-        assertEquals(2, report.evalGraph.size)
+        assertEquals(3, report.evalGraph.size)
+        assertEquals(0, report.evalGraph.first().ply)
         assertEquals("g1", report.gameId)
         assertTrue(report.whiteAccuracy >= 0f && report.whiteAccuracy <= 100f)
         assertTrue(report.blackAccuracy >= 0f && report.blackAccuracy <= 100f)
