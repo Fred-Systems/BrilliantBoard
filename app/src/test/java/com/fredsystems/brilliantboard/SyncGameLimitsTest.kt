@@ -3,12 +3,17 @@ package com.fredsystems.brilliantboard
 import com.fredsystems.brilliantboard.data.repository.SyncGameLimits
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SyncGameLimitsTest {
     @Test
     fun defaultIsFiveHundred() {
-        assertEquals(500, com.fredsystems.brilliantboard.data.repository.AppSettings().syncGameLimit)
+        val settings = com.fredsystems.brilliantboard.data.repository.AppSettings()
+        assertEquals(500, settings.syncGameLimit)
+        assertEquals(50, settings.syncAllLimit)
+        assertTrue(settings.engineEnabled)
+        assertEquals(1f, settings.uiDensity, 0.001f)
     }
 
     @Test

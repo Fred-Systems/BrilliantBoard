@@ -17,6 +17,9 @@ interface AccountDao {
     @Query("SELECT * FROM accounts WHERE isOwn = 1")
     suspend fun ownAccounts(): List<AccountEntity>
 
+    @Query("SELECT * FROM accounts")
+    suspend fun all(): List<AccountEntity>
+
     @Query("SELECT * FROM accounts WHERE username = :username AND platform = :platform LIMIT 1")
     suspend fun find(username: String, platform: String): AccountEntity?
 
@@ -87,6 +90,9 @@ interface SyncStateDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(state: SyncStateEntity)
+
+    @Query("DELETE FROM sync_state WHERE key = :key")
+    suspend fun delete(key: String)
 }
 
 @Dao
@@ -107,12 +113,27 @@ interface AnalysisDao {
     suspend fun upsert(analysis: AnalysisEntity)
 }
 
+@Dao
+interface ScoutDossierDao {
+    @Query("SELECT * FROM scout_dossiers ORDER BY updatedAt DESC")
+    fun observeAll(): Flow<List<ScoutDossierEntity>>
+
+    @Query("SELECT * FROM scout_dossiers WHERE key = :key LIMIT 1")
+    suspend fun find(key: String): ScoutDossierEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(dossier: ScoutDossierEntity)
+
+    @Query("DELETE FROM scout_dossiers WHERE key = :key")
+    suspend fun delete(key: String)
+}
+
 @androidx.room.Database(
     entities = [
         AccountEntity::class, GameEntity::class, RatingEntity::class,
-        SyncStateEntity::class, AnalysisEntity::class,
+        SyncStateEntity::class, AnalysisEntity::class, ScoutDossierEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : androidx.room.RoomDatabase() {
@@ -121,6 +142,7 @@ abstract class AppDatabase : androidx.room.RoomDatabase() {
     abstract fun ratingDao(): RatingDao
     abstract fun syncStateDao(): SyncStateDao
     abstract fun analysisDao(): AnalysisDao
+    abstract fun scoutDossierDao(): ScoutDossierDao
 }
 
 val ANALYSIS_MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
@@ -143,5 +165,22 @@ val ANALYSIS_MIGRATION_1_2 = object : androidx.room.migration.Migration(1, 2) {
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS index_analyses_ownerUsername ON analyses(ownerUsername)")
         db.execSQL("CREATE INDEX IF NOT EXISTS index_analyses_analyzedAt ON analyses(analyzedAt)")
+    }
+}
+
+val DOSSIER_MIGRATION_2_3 = object : androidx.room.migration.Migration(2, 3) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS scout_dossiers (
+                key TEXT NOT NULL PRIMARY KEY,
+                opponentName TEXT NOT NULL,
+                platform TEXT NOT NULL,
+                cardJson TEXT NOT NULL,
+                gamesAnalyzed INTEGER NOT NULL,
+                createdAt INTEGER NOT NULL,
+                updatedAt INTEGER NOT NULL
+            )"""
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_scout_dossiers_updatedAt ON scout_dossiers(updatedAt)")
     }
 }

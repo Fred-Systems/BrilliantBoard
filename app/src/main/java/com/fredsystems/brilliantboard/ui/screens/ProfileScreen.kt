@@ -36,6 +36,7 @@ import com.fredsystems.brilliantboard.ui.theme.Accent
 import com.fredsystems.brilliantboard.ui.theme.Danger
 import com.fredsystems.brilliantboard.ui.theme.Good
 import com.fredsystems.brilliantboard.ui.theme.Warning
+import com.fredsystems.brilliantboard.util.ReportPrinter
 import org.koin.androidx.compose.koinViewModel
 
 @Composable
@@ -92,6 +93,21 @@ fun MyProfileScreen(viewModel: MyProfileViewModel = koinViewModel()) {
                         }
                         context.startActivity(android.content.Intent.createChooser(intent, "Share report"))
                     }, Modifier.fillMaxWidth()) { Text("Share player report") }
+                    OutlinedButton(onClick = {
+                        val lines = listOf(
+                            "Games analysed: ${data.games.size}",
+                            "Score: ${data.wdl.scorePercent.toInt()}% (${data.wdl.wins}/${data.wdl.draws}/${data.wdl.losses})",
+                            "Average seconds per move: ${data.clock.avgSecondsPerMove.toInt()}",
+                            "Time trouble blunder rate: ${data.clock.timeTroubleBlunderRate.toInt()}%",
+                            "Tilt after two losses: ${data.tilt.afterTwoLosses.toInt()}%",
+                            "Worst opening: ${worst?.let { "${it.eco} ${it.openingName} — ${it.wdl.scorePercent.toInt()}%" } ?: "—"}",
+                        )
+                        ReportPrinter.print(
+                            context,
+                            "${data.profile.displayLabel} · player report",
+                            ReportPrinter.simpleHtml("${data.profile.displayLabel} · player report", lines),
+                        )
+                    }, Modifier.fillMaxWidth()) { Text("Print / save player report") }
                     state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }

@@ -1,13 +1,10 @@
 package com.fredsystems.brilliantboard.ui.board
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -19,27 +16,27 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 
 /**
- * Traditional vertical evaluation bar: white fills from the bottom, black from the top,
- * animated smoothly between positions. Engine centipawns are relative to the side to move.
+ * Traditional vertical evaluation bar with a fixed White orientation: positive scores are
+ * White winning, negative scores are Black winning. It never flips with the side to move.
  */
 @Composable
 fun EvaluationBar(
     scoreCp: Int?,
     mate: Int? = null,
-    whiteToMove: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val whiteCp = when {
-        mate != null -> if (mate > 0 && whiteToMove || mate < 0 && !whiteToMove) 10000 else -10000
-        scoreCp != null -> if (whiteToMove) scoreCp else -scoreCp
+        mate != null -> if (mate > 0) 10_000 else -10_000
+        scoreCp != null -> scoreCp
         else -> 0
     }
-    val target = (100.0 / (1.0 + kotlin.math.exp(-0.00368208 * whiteCp.coerceIn(-10000, 10000)))).toFloat()
+    val target = (100.0 / (1.0 + kotlin.math.exp(-0.00368208 * whiteCp.coerceIn(-10_000, 10_000)))).toFloat()
     val animated = remember { Animatable(target.coerceIn(0f, 100f)) }
     LaunchedEffect(target) {
         animated.animateTo(target.coerceIn(0f, 100f), tween(420))
@@ -49,10 +46,10 @@ fun EvaluationBar(
     Box(
         modifier
             .width(20.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
             .background(Color(0xFF0B0A10)),
     ) {
-        Canvas(Modifier.matchParentSize()) {
+        Canvas(Modifier.fillMaxSize()) {
             drawRect(
                 brush = Brush.verticalGradient(listOf(Color(0xFF37323F), Color(0xFF14121C))),
                 size = Size(size.width, size.height),
@@ -76,12 +73,7 @@ fun EvaluationBar(
             label,
             color = if (whiteShare > 0.5f) Color(0xFF1A1720) else Color(0xFFD6CFE4),
             fontSize = 9.sp,
-            fontWeight = FontWeight.Bold,
             modifier = Modifier.align(Alignment.Center),
         )
     }
 }
-
-@Composable
-fun CentipawnEvaluationBar(cp: Int?, mate: Int?, whiteToMove: Boolean, modifier: Modifier = Modifier) =
-    EvaluationBar(cp, mate, whiteToMove, modifier)

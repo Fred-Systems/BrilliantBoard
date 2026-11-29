@@ -51,7 +51,19 @@ class SyncEngine(
     }
 
     suspend fun unlinkAccount(username: String, platform: Platform) = withContext(Dispatchers.IO) {
-        accountDao.delete("${platform.name}:${username.lowercase()}")
+        val key = "${platform.name}:${username.lowercase()}"
+        accountDao.delete(key)
+        gameDao.deleteFor(username.lowercase())
+        syncStateDao.delete(key)
+    }
+
+    /** Removes games/accounts left behind by previous versions' scouting imports. */
+    suspend fun cleanupNonOwnData() = withContext(Dispatchers.IO) {
+        accountDao.all().filter { !it.isOwn }.forEach { account ->
+            gameDao.deleteFor(account.username.lowercase())
+            accountDao.delete(account.id)
+            syncStateDao.delete(account.id)
+        }
     }
 
     suspend fun ownAccounts(): List<PlayerProfile> = withContext(Dispatchers.IO) {
@@ -156,8 +168,14 @@ class SyncEngine(
             max = maxGames.takeIf { it != Int.MAX_VALUE },
         ).take(maxGames).collect { game ->
             val pgn = game.pgn ?: return@collect
-            val record = runCatching { parser.parse(pgn, Platform.LICHESS, user = username) }.getOrNull()
-                ?: return@collect
+            val record = runCatching {
+                parser.parse(
+                    pgn,
+                    Platform.LICHESS,
+                    user = username,
+                    fallbackId = "${Platform.LICHESS.name}:${game.id ?: pgn.hashCode()}",
+                )
+            }.getOrNull() ?: return@collect
             batch += record
             if (batch.size >= 250) {
                 gameDao.upsertAll(batch.map { it.toEntity(username.lowercase()) })
@@ -184,15 +202,39 @@ class SyncEngine(
         return Calendar.getInstance().apply { clear(); set(year, month, 1) }.timeInMillis
     }
 
-    suspend fun scoutGames(username: String, platform: Platform): List<GameRecord> =
+    /** Fetches opponent games straight from the API so scouting never touches local game data. */
+    suspend fun scoutGames(username: String, platform: Platform, maxGames: Int = 500): List<GameRecord> =
         withContext(Dispatchers.IO) {
-            val cached = gameDao.observeGames(username.lowercase(), 50_000).firstOrNull().orEmpty()
-            if (cached.isNotEmpty()) {
-                cached.mapNotNull { it.toRecord(parser) }
-            } else {
-                sync(username, platform)
-                gameDao.observeGames(username.lowercase(), 50_000).firstOrNull()
-                    .orEmpty().mapNotNull { it.toRecord(parser) }
-            }
+            val limit = SyncGameLimits.effective(maxGames)
+            when (platform) {
+                Platform.CHESS_COM -> {
+                    val games = mutableListOf<GameRecord>()
+                    for (url in chessComApi.archives(username).sortedByDescending { archiveEnd(it) }) {
+                        if (games.size >= limit) break
+                        val month = chessComApi.monthlyGames(url).sortedByDescending { it.endTime }
+                        month.take(limit - games.size).forEach { entry ->
+                            runCatching { entry.toRecord(username, url) }.getOrNull()?.let { games += it }
+                        }
+                    }
+                    games
+                }
+                Platform.LICHESS -> {
+                    val games = mutableListOf<GameRecord>()
+                    lichessApi.games(username, max = limit.takeIf { it != Int.MAX_VALUE })
+                        .take(limit)
+                        .collect { entry ->
+                            val pgn = entry.pgn ?: return@collect
+                            runCatching {
+                                parser.parse(
+                                    pgn,
+                                    Platform.LICHESS,
+                                    user = username,
+                                    fallbackId = "${Platform.LICHESS.name}:${entry.id ?: pgn.hashCode()}",
+                                )
+                            }.getOrNull()?.let { games += it }
+                        }
+                    games
+                }
+            }.distinctBy { it.id }
         }
 }

@@ -62,6 +62,14 @@ fun SettingsScreen(
     val updateState by updateViewModel.state.collectAsState()
     val settings = state.settings
     val context = LocalContext.current
+    var syncAllLimit by remember { mutableStateOf(settings.syncAllLimit) }
+    var syncAllLoaded by remember { mutableStateOf(false) }
+    LaunchedEffect(settings.syncAllLimit) {
+        if (!syncAllLoaded) {
+            syncAllLimit = settings.syncAllLimit
+            syncAllLoaded = true
+        }
+    }
 
     LaunchedEffect(settings.autoCheckUpdates) {
         if (settings.autoCheckUpdates && updateState.info == null) updateViewModel.check(manual = false)
@@ -102,13 +110,16 @@ fun SettingsScreen(
                 Slider(
                     value = settings.boardScale,
                     onValueChange = { viewModel.setBoardScale(it) },
-                    valueRange = 0.6f..1.5f,
+                    valueRange = 0.5f..2f,
                 )
             }
         }
 
         item {
             SectionCard(title = "Engine") {
+                ToggleRow("Use Stockfish (on by default)", settings.engineEnabled) {
+                    viewModel.setEngineEnabled(it)
+                }
                 Text("Search depth: ${settings.analysisDepth} (12–22)", style = MaterialTheme.typography.bodySmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(12, 16, 18, 20, 22).forEach { depth ->
@@ -119,6 +130,24 @@ fun SettingsScreen(
                         )
                     }
                 }
+            }
+        }
+
+        item {
+            SectionCard(title = "Display density & size") {
+                Text("App density: ${(settings.uiDensity * 100).toInt()}%",
+                    style = MaterialTheme.typography.bodySmall)
+                Slider(
+                    value = settings.uiDensity,
+                    onValueChange = { viewModel.setUiDensity(it) },
+                    valueRange = 0.5f..3f,
+                )
+                Text(
+                    "Changes text, spacing and controls everywhere. Board size is a separate " +
+                        "scale in Board & Pieces.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
 
@@ -147,7 +176,23 @@ fun SettingsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(8.dp))
-                Button(onClick = { homeViewModel.syncAll() }, Modifier.fillMaxWidth()) {
+                Text("Sync all: latest ${SyncGameLimits.label(syncAllLimit)} games",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    SyncGameLimits.presets.forEach { limit ->
+                        FilterChip(
+                            selected = syncAllLimit == limit,
+                            onClick = { syncAllLimit = limit },
+                            label = { Text(SyncGameLimits.label(limit)) },
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(onClick = {
+                    viewModel.setSyncAllLimit(syncAllLimit)
+                    homeViewModel.syncAll(syncAllLimit)
+                }, Modifier.fillMaxWidth()) {
                     Text("Sync all in background")
                 }
             }

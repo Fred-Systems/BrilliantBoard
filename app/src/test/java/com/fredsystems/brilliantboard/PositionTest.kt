@@ -91,4 +91,17 @@ class PositionTest {
         assertTrue(legalMoves.isNotEmpty())
         assertFalse(position.isCheck())
     }
+
+    @Test
+    fun parsesFileAndRankDisambiguation() {
+        val position = Position.fromFen("4k3/8/8/8/8/8/8/R3R2K w - - 0 1")
+        assertEquals(3, position.parseSan("Rad1")?.to)
+        assertEquals(3, position.parseSan("Red1")?.to)
+    }
+
+    @Test
+    fun stripsAnnotationsInEitherOrder() {
+        assertEquals("g1f3", Position.START.parseSan("Nf3!+")?.uci)
+        assertEquals("g1f3", Position.START.parseSan("Nf3+!")?.uci)
+    }
 }

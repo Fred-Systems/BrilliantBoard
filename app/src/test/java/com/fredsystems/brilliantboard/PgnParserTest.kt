@@ -3,6 +3,7 @@ package com.fredsystems.brilliantboard
 import com.fredsystems.brilliantboard.data.scraper.PgnParser
 import com.fredsystems.brilliantboard.domain.model.Platform
 import com.fredsystems.brilliantboard.domain.model.Termination
+import com.fredsystems.brilliantboard.domain.model.startPosition
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -96,5 +97,43 @@ class PgnParserTest {
         assertNotNull(game)
         assertTrue(game!!.moves.last().isCheck)
         assertTrue(game.moves.last().san.contains("#"))
+    }
+
+    @Test
+    fun parsesCompactMoveNumbersAndNags() {
+        val pgn = """
+            [Event "Compact"][White "A"][Black "B"][Result "*"]
+            1.e4 e5 2.Nf3${'$'}1 Nc6 3.Bb5
+        """.trimIndent()
+        val game = PgnParser.parse(pgn, Platform.LICHESS, user = "A")
+        assertNotNull(game)
+        assertEquals(listOf("e2e4", "e7e5", "g1f3", "b8c6", "f1b5"), game!!.moves.map { it.uci })
+    }
+
+    @Test
+    fun honoursFenTagForReplay() {
+        val pgn = """
+            [Event "From FEN"][White "A"][Black "B"][Result "0-1"]
+            [FEN "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"]
+
+            3... Nf6 4. O-O Nxe4 0-1
+        """.trimIndent()
+        val game = PgnParser.parse(pgn, Platform.CHESS_COM, user = "A")
+        assertNotNull(game)
+        assertEquals("b", game!!.startPosition().fen().split(" ")[1])
+        assertEquals(listOf("g8f6", "e1g1", "f6e4"), game.moves.map { it.uci })
+    }
+
+    @Test
+    fun detectsSacrificeOfAnAttackedPiece() {
+        val pgn = """
+            [Event "Sacrifice"][White "A"][Black "B"][Result "*"]
+            [FEN "4k3/8/8/8/4q3/8/4R3/4K3 w - - 0 1"]
+
+            1. Re3
+        """.trimIndent()
+        val game = PgnParser.parse(pgn, Platform.CHESS_COM, user = "A")
+        assertNotNull(game)
+        assertTrue(game!!.moves.first().isSacrifice)
     }
 }

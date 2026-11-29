@@ -3,6 +3,7 @@ package com.fredsystems.brilliantboard.di
 import androidx.room.Room
 import com.fredsystems.brilliantboard.data.local.ANALYSIS_MIGRATION_1_2
 import com.fredsystems.brilliantboard.data.local.AppDatabase
+import com.fredsystems.brilliantboard.data.local.DOSSIER_MIGRATION_2_3
 import com.fredsystems.brilliantboard.data.remote.ChessComApi
 import com.fredsystems.brilliantboard.data.remote.ETagCache
 import com.fredsystems.brilliantboard.data.remote.ExplorerApi
@@ -68,7 +69,7 @@ val appModule = module {
 
     single {
         Room.databaseBuilder(androidContext(), AppDatabase::class.java, "brilliantboard.db")
-            .addMigrations(ANALYSIS_MIGRATION_1_2)
+            .addMigrations(ANALYSIS_MIGRATION_1_2, DOSSIER_MIGRATION_2_3)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -77,8 +78,9 @@ val appModule = module {
     single { get<AppDatabase>().ratingDao() }
     single { get<AppDatabase>().syncStateDao() }
     single { get<AppDatabase>().analysisDao() }
+    single { get<AppDatabase>().scoutDossierDao() }
 
-    single { ChessRepository(get(), get(), get(), get()) }
+    single { ChessRepository(get(), get(), get(), get(), get()) }
     single { SettingsRepository(androidContext()) }
     single { SyncEngine(get(), get(), get(), get(), get(), get(), get()) }
     single { SmartSearchRepository(get(), get(), get(), get()) }
@@ -88,9 +90,9 @@ val appModule = module {
 
     viewModel { HomeViewModel(get(), get(), get(), androidContext()) }
     viewModel { MyProfileViewModel(get(), get()) }
-    viewModel { ScoutViewModel(get(), get(), get()) }
-    viewModel { ReviewViewModel(get(), get()) }
-    viewModel { SandboxViewModel(get(), get(), get(), get()) }
+    viewModel { ScoutViewModel(get(), get(), get(), androidContext()) }
+    viewModel { ReviewViewModel(get(), get(), get()) }
+    viewModel { SandboxViewModel(get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get()) }
     viewModel { SearchViewModel(get(), get()) }
     viewModel { UpdateViewModel(get()) }

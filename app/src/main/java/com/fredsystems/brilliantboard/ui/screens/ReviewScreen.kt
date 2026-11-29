@@ -49,6 +49,8 @@ import com.fredsystems.brilliantboard.ui.theme.Accent
 import com.fredsystems.brilliantboard.ui.theme.BoardThemes
 import com.fredsystems.brilliantboard.ui.theme.Danger
 import com.fredsystems.brilliantboard.ui.theme.Good
+import com.fredsystems.brilliantboard.ui.theme.Warning
+import com.fredsystems.brilliantboard.util.ReportPrinter
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
 
@@ -233,31 +235,81 @@ fun ReviewScreen(
         state.selected?.let { game ->
             item {
                 SectionCard(title = "${game.white} vs ${game.black} · ${game.timeClass.label}") {
-                    Row(Modifier.fillMaxWidth()) {
-                        EvaluationBar(
-                            scoreCp = state.report?.evalGraph?.firstOrNull { it.ply >= state.currentPly }?.cp,
-                            mate = state.report?.evalGraph?.firstOrNull { it.ply >= state.currentPly }?.mate,
-                            whiteToMove = if (state.currentPly == 0) true
-                            else game.moves.getOrNull(state.currentPly - 1)?.side ==
-                                com.fredsystems.brilliantboard.domain.model.Side.WHITE,
-                            modifier = Modifier.height((340 * settings.settings.boardScale).dp),
-                        )
-                        BoardWithCoords(
-                            position = state.position,
-                            pieceSet = settings.settings.pieceSet,
-                            theme = BoardThemes.byId(settings.settings.boardTheme),
-                            flipped = state.flipped,
-                            lastMove = state.lastMove,
-                            arrows = state.arrows,
-                            showLegalMoves = false,
-                            boardSize = (340 * settings.settings.boardScale).dp,
-                            onSquareClick = {},
-                            onMove = { move ->
-                                if (state.drill != null) viewModel.attemptDrill(move)
-                            },
-                        )
+                    val evalPoint = state.report?.evalGraph?.firstOrNull { it.ply >= state.currentPly }
+                    val pointPly = evalPoint?.ply ?: 0
+                    val whiteToMoveAtPoint = pointPly == 0 || game.moves.getOrNull(pointPly - 1)?.side ==
+                        com.fredsystems.brilliantboard.domain.model.Side.WHITE
+                    val boardSize = (340 * settings.settings.boardScale).dp
+                    val whiteCp = evalPoint?.cp?.let { if (whiteToMoveAtPoint) it else -it }
+                    val whiteMate = evalPoint?.mate?.let { if (whiteToMoveAtPoint) it else -it }
+                    Box(Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth()) {
+                            EvaluationBar(
+                                scoreCp = whiteCp,
+                                mate = whiteMate,
+                                modifier = Modifier.height(boardSize - 8.dp).align(Alignment.CenterVertically),
+                            )
+                            BoardWithCoords(
+                                position = state.position,
+                                pieceSet = settings.settings.pieceSet,
+                                theme = BoardThemes.byId(settings.settings.boardTheme),
+                                flipped = state.flipped,
+                                lastMove = state.lastMove,
+                                arrows = state.arrows,
+                                showLegalMoves = false,
+                                boardSize = boardSize,
+                                onSquareClick = {},
+                                onMove = { move ->
+                                    if (state.drill != null) viewModel.attemptDrill(move)
+                                },
+                            )
+                        }
+                        state.problem?.let { problem ->
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                Column(
+                                    Modifier.padding(6.dp).background(Color(0xCC000000)),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        if (problem.badge in setOf(
+                                                MoveBadge.BRILLIANT, MoveBadge.GREAT,
+                                            )) "★" else "⚠",
+                                        color = problem.badge?.let { badgeColor(it) } ?: Warning,
+                                        style = MaterialTheme.typography.titleLarge,
+                                    )
+                                    Text(problem.title, color = Color.White,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(2.dp))
+                    state.problem?.let { problem ->
+                        Text(problem.description, style = MaterialTheme.typography.bodySmall)
+                        if (state.problemExpanded) {
+                            Text(
+                                "Win probability lost: ${problem.winLoss.toInt()}%",
+                                color = Danger,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            OutlinedButton(onClick = { viewModel.showProblem(problem.ply) }) {
+                                Text("Show problem")
+                            }
+                            OutlinedButton(onClick = { viewModel.startDrill(problem.ply) }) {
+                                Text("Retry")
+                            }
+                            OutlinedButton(onClick = { viewModel.playLine(problem.ply) }) {
+                                Text("Correct line")
+                            }
+                            OutlinedButton(onClick = { viewModel.dismissProblem() }) { Text("Dismiss") }
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -271,7 +323,7 @@ fun ReviewScreen(
                             Text(if (state.playingThrough) "Stop playthrough" else "Play through")
                         }
                     }
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(2.dp))
                     Row(
                         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -295,7 +347,7 @@ fun ReviewScreen(
                         )
                         OutlinedButton(onClick = { viewModel.stopDrill() }) { Text("Exit drill") }
                     }
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(2.dp))
                     com.fredsystems.brilliantboard.ui.common.MoveList(
                         moves = game.moves,
                         reviews = state.report?.reviews?.associateBy { it.ply }.orEmpty(),
@@ -330,6 +382,16 @@ fun ReviewScreen(
                         )
                     }, Modifier.fillMaxWidth()) { Text("Share PGN") }
                     Spacer(Modifier.height(6.dp))
+                    state.report?.let { report ->
+                        OutlinedButton(onClick = {
+                            ReportPrinter.print(
+                                context,
+                                "${game.white} vs ${game.black} · game review",
+                                ReportPrinter.reviewHtml("${game.white} vs ${game.black}", report),
+                            )
+                        }, Modifier.fillMaxWidth()) { Text("Print / save game report") }
+                        Spacer(Modifier.height(6.dp))
+                    }
                     Button(
                         onClick = {
                             viewModel.analyse(settings.settings.analysisDepth, settings.settings.multiPv)
@@ -433,6 +495,7 @@ fun ReviewScreen(
                         points = report.evalGraph,
                         currentPly = state.currentPly,
                         onScrub = { viewModel.jumpTo(it) },
+                        reviews = report.reviews,
                     )
                 }
             }

@@ -42,7 +42,7 @@ data class Position(
         if (minors.length == 1) return true
         if (minors.length == 2 && minors.all { it.lowercaseChar() == 'b' }) {
             val bishopSquares = squares.mapIndexedNotNull { i, c -> if (c.lowercaseChar() == 'b') i else null }
-            return bishopSquares.size == 2 && (bishopSquares[0] + bishopSquares[1]) % 2 == 1
+            return bishopSquares.size == 2 && (bishopSquares[0] + bishopSquares[1]) % 2 == 0
         }
         return false
     }
@@ -343,15 +343,31 @@ data class Position(
     }
 
     fun parseSan(raw: String): ChessMove? {
-        val cleaned = raw.trim()
+        var cleaned = raw.trim()
             .replace("0-0-0", "O-O-O")
             .replace("0-0", "O-O")
             .replace("e.p.", "")
-            .replace(Regex("[!?]+\\s*$"), "")
-            .replace(Regex("[+#]+\\s*$"), "")
-            .trim()
-        return legalMoves().firstOrNull {
-            san(it).replace(Regex("[+#]+$"), "") == cleaned
+        while (cleaned.isNotEmpty() && cleaned.last() in "!?+#") cleaned = cleaned.dropLast(1)
+        cleaned = cleaned.trim()
+        if (cleaned.equals("O-O", true) || cleaned.equals("O-O-O", true)) {
+            val kingside = cleaned.equals("O-O", true)
+            return legalMoves().firstOrNull { move ->
+                squares[move.from].uppercaseChar() == 'K' &&
+                    kotlin.math.abs(move.to - move.from) == 2 &&
+                    (move.to > move.from) == kingside
+            }
+        }
+        val parts = SAN_REGEX.matchEntire(cleaned) ?: return null
+        val piece = parts.groupValues[1].uppercase().ifEmpty { "P" }.first()
+        val fileHint = parts.groupValues[2].firstOrNull()
+        val rankHint = parts.groupValues[3].firstOrNull()
+        val destination = squareIndex(parts.groupValues[5]) ?: return null
+        val promotion = parts.groupValues[6].lowercase().firstOrNull()
+        return legalMoves().firstOrNull { move ->
+            squares[move.from].uppercaseChar() == piece && move.to == destination &&
+                (fileHint == null || move.from % 8 == fileHint - 'a') &&
+                (rankHint == null || move.from / 8 == rankHint - '1') &&
+                (promotion == null || move.promotion == promotion)
         }
     }
 
@@ -369,6 +385,8 @@ data class Position(
         val EMPTY: Position = fromFen("8/8/8/8/8/8/8/8 w - - 0 1")
 
         private val PROMOTIONS = listOf('q', 'r', 'b', 'n')
+
+        private val SAN_REGEX = Regex("""^([KQRBNP]?)([a-h]?)([1-8]?)(x?)([a-h][1-8])(?:=?([QRBNqrbn]))?$""")
 
         private val KNIGHT_OFFSETS = listOf(1 to 2, 2 to 1, -1 to 2, -2 to 1, 1 to -2, 2 to -1, -1 to -2, -2 to -1)
         private val KING_OFFSETS = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1, 1 to 1, 1 to -1, -1 to 1, -1 to -1)

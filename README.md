@@ -21,9 +21,11 @@ move classification, and an interactive Compose chessboard.
   always allows saving the latest APK to device Downloads.
 
 ### Import & sync
-- Choose how many games to check when linking an account: 50/100/200/300/400/500 (default)/
-  1000/All or a custom number. More games take longer, but sync runs in WorkManager in the
-  background so the app does not need to stay open; periodic sync keeps data current.
+- Choose how many games to check when linking an account or scouting an opponent:
+  50/100/200/300/400/500 (default)/1000/All or a custom number. "Sync all" defaults to the
+  latest 50 games and is separately configurable. More games take longer, but sync and dossier
+  generation run in WorkManager in the background so the app does not need to stay open;
+  periodic sync keeps data current and dossiers can be cancelled or reopened later.
 - Chess.com public API with custom `User-Agent`, ETag conditional requests (profile lookups
   bypass ETag so a just-found player is never misreported as missing), incremental monthly
   archive sync and a polite 300 ms rate limiter.
@@ -66,7 +68,17 @@ The 10 newest games of every linked account are analysed automatically in the ba
 refreshed as new games arrive. Every analysis is saved in Room; the Saved analyses list opens
 any older review instantly, and any game can be re-analysed manually at full length.
 Playback, flip, playthrough, best-line and drill controls sit directly under the board, above
-the move list.
+the move list. Autoplay stops at the first critical moment: a colour-coded problem marker appears
+on the board with Show problem / Retry / Correct line actions. The eval graph labels the current
+point and marks critical moves in their badge colour; the eval bar is always White-oriented.
+
+PGN import now handles compact move numbers, NAGs, annotation suffixes, pinned-piece
+disambiguation and FEN-tag starts, so replay matches the real game. Scouting fetches opponent
+games directly and never stores them as your own. Every analysis is deduplicated before display.
+Reports (player, dossier and game review) can be printed or saved as PDF from each screen.
+Settings add a wide app-density range, a wider board-size range, and an engine toggle that is on
+by default; the sandbox opening book sits directly under the board. Linked accounts can be
+removed at any time from Home.
 
 ## Building
 

@@ -45,7 +45,16 @@ object PgnParser {
         val moves = mutableListOf<MoveRecord>()
         val whiteClocks = mutableListOf<Int>()
         val blackClocks = mutableListOf<Int>()
-        val tokens = TOKEN_REGEX.findAll(stripped).map { it.value }.toList()
+        val tokens = TOKEN_REGEX.findAll(stripped).map { it.value }.flatMap { token ->
+            if (token.startsWith("{") || token.startsWith("[")) {
+                listOf(token)
+            } else {
+                token.replace(Regex("""(\d+)(\.+)"""), "$1$2 ")
+                    .replace(Regex("""(\S)(\$\d+)"""), "$1 $2")
+                    .split(Regex("\\s+"))
+                    .filter { it.isNotBlank() }
+            }
+        }.toList()
         var index = 0
         while (index < tokens.size) {
             val token = tokens[index]
@@ -70,7 +79,8 @@ object PgnParser {
                 applyMove(
                     position,
                     applied,
-                    if (sanMove != null) position.san(applied) else token,
+                    if (sanMove != null) token.replace(Regex("[!?]+$"), "").replace("e.p.", "").trim()
+                    else token,
                     moves,
                     whiteClocks,
                     blackClocks,
@@ -130,12 +140,15 @@ object PgnParser {
     ) {
         val after = before.apply(move)
         val moverIsWhite = before.whiteToMove
-        val captured = before.pieceAt(move.to) != '.'
+        val capturedPiece = before.pieceAt(move.to)
+        val captured = capturedPiece != '.'
         val isEp = before.pieceAt(move.from).lowercaseChar() == 'p' &&
             move.to == before.ep && !captured
-        val materialBefore = material(before.squares, moverIsWhite)
-        val materialAfter = material(after.squares, moverIsWhite)
-        val isSacrifice = !captured && !isEp && materialAfter <= materialBefore - 250
+        val values = mapOf('p' to 100, 'n' to 320, 'b' to 330, 'r' to 500, 'q' to 900)
+        val movedValue = values[before.pieceAt(move.from).lowercaseChar()] ?: 0
+        val capturedValue = if (captured) values[capturedPiece.lowercaseChar()] ?: 0 else 0
+        val isSacrifice = !captured && !isEp && movedValue >= 300 &&
+            movedValue - capturedValue >= 200 && after.isAttacked(move.to, !moverIsWhite)
 
         val clock = CLK_REGEX.find(comment)?.groupValues?.get(1)?.let { clockToSeconds(it) }
         if (clock != null) {
@@ -160,13 +173,6 @@ object PgnParser {
             isSacrifice = isSacrifice,
             side = if (moverIsWhite) Side.WHITE else Side.BLACK,
         )
-    }
-
-    private fun material(squares: String, forWhite: Boolean): Int {
-        val values = mapOf('p' to 100, 'n' to 320, 'b' to 330, 'r' to 500, 'q' to 900)
-        return squares.sumOf { piece ->
-            if (piece == '.') 0 else if (piece.isUpperCase() == forWhite) values[piece.lowercaseChar()] ?: 0 else 0
-        }
     }
 
     private fun stripVariations(text: String): String {

@@ -11,8 +11,8 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val appVersionName = "1.0.7"
-val appVersionCode = 8
+val appVersionName = "1.0.8"
+val appVersionCode = 9
 
 android {
     namespace = "com.fredsystems.brilliantboard"

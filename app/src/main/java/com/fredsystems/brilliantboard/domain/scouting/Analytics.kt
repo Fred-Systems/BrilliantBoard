@@ -1,5 +1,7 @@
 package com.fredsystems.brilliantboard.domain.scouting
 
+import kotlinx.serialization.Serializable
+
 import com.fredsystems.brilliantboard.domain.chess.Position
 import com.fredsystems.brilliantboard.domain.model.GameRecord
 import com.fredsystems.brilliantboard.domain.model.GameResult
@@ -7,6 +9,7 @@ import com.fredsystems.brilliantboard.domain.model.MoveRecord
 import com.fredsystems.brilliantboard.domain.model.Side
 import com.fredsystems.brilliantboard.domain.model.Termination
 
+@Serializable
 data class Wdl(val wins: Int = 0, val draws: Int = 0, val losses: Int = 0) {
     val total: Int get() = wins + draws + losses
     val scorePercent: Float get() = if (total == 0) 0f else (wins + 0.5f * draws) * 100f / total
@@ -133,6 +136,7 @@ object GameFeatureExtractor {
     }
 }
 
+@Serializable
 data class OpeningStat(
     val eco: String,
     val openingName: String,

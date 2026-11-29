@@ -21,6 +21,7 @@ import com.fredsystems.brilliantboard.domain.model.Platform
 import com.fredsystems.brilliantboard.domain.model.PlayerProfile
 import com.fredsystems.brilliantboard.domain.model.SavedAnalysis
 import com.fredsystems.brilliantboard.domain.model.Side
+import com.fredsystems.brilliantboard.domain.model.startPosition
 import com.fredsystems.brilliantboard.domain.model.TimeClass
 import com.fredsystems.brilliantboard.domain.review.GameReviewEngine
 import com.fredsystems.brilliantboard.domain.review.WinProbability
@@ -134,7 +135,7 @@ class HomeViewModel(
                 return@launch
             }
             runCatching { settings.setSyncGameLimit(gameLimit) }
-            BackgroundScheduler.enqueueNow(context)
+            BackgroundScheduler.enqueueNow(context, gameLimit)
             val label = SyncGameLimits.label(gameLimit)
             _state.update {
                 it.copy(
@@ -146,16 +147,25 @@ class HomeViewModel(
         }
     }
 
-    fun syncAll() {
+    fun syncAll(limit: Int = SyncGameLimits.SYNC_ALL_DEFAULT) {
         viewModelScope.launch {
-            BackgroundScheduler.enqueueNow(context)
+            runCatching { settings.setSyncAllLimit(limit) }
+            BackgroundScheduler.enqueueNow(context, limit)
             _state.update {
                 it.copy(
                     busy = false,
-                    message = "Sync and analysis are running in the background. " +
+                    message = "Syncing the latest ${SyncGameLimits.label(limit)} games in the background. " +
                         "You can leave the app; saved reviews appear automatically.",
                 )
             }
+        }
+    }
+
+    fun unlink(account: PlayerProfile) {
+        viewModelScope.launch {
+            runCatching { sync.unlinkAccount(account.username, account.platform) }
+            _state.update { it.copy(message = "${account.displayLabel} removed from this device") }
+            refresh()
         }
     }
 }
@@ -290,7 +300,10 @@ data class ScoutState(
     val platform: Platform = Platform.CHESS_COM,
     val profile: PlayerProfile? = null,
     val dossier: GameplanCard? = null,
+    val savedDossiers: List<GameplanCard> = emptyList(),
+    val gameLimit: Int = 500,
     val busy: Boolean = false,
+    val progress: Float = 0f,
     val message: String? = null,
 )
 
@@ -298,53 +311,103 @@ class ScoutViewModel(
     private val sync: SyncEngine,
     private val repo: ChessRepository,
     private val explorer: ExplorerApi,
+    private val context: Context,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ScoutState())
     val state: StateFlow<ScoutState> = _state.asStateFlow()
 
-    fun setQuery(value: String) = _state.update { it.copy(query = value) }
-    fun setPlatform(platform: Platform) = _state.update { it.copy(platform = platform) }
+    init {
+        viewModelScope.launch {
+            repo.observeDossiers().collect { cards ->
+                _state.update { state ->
+                    val newest = cards.firstOrNull()
+                    val query = state.query.trim().ifBlank { newest?.opponentName.orEmpty() }
+                    val platform = if (state.query.isBlank()) newest?.platform ?: state.platform else state.platform
+                    val dossier = cards.firstOrNull {
+                        it.opponentName.equals(query, true) && it.platform == platform
+                    }
+                    state.copy(
+                        query = query,
+                        platform = platform,
+                        savedDossiers = cards,
+                        dossier = dossier ?: state.dossier,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            BackgroundScheduler.observeScout(context).collect { infos ->
+                val info = infos.firstOrNull()
+                when (info?.state) {
+                    androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.ENQUEUED,
+                    androidx.work.WorkInfo.State.BLOCKED -> _state.update {
+                        it.copy(
+                            busy = true,
+                            progress = info.progress.getFloat(BackgroundScheduler.KEY_PROGRESS, 0f),
+                            message = null,
+                        )
+                    }
+                    androidx.work.WorkInfo.State.SUCCEEDED -> _state.update {
+                        it.copy(busy = false, progress = 1f, message = "Dossier saved on this device")
+                    }
+                    androidx.work.WorkInfo.State.FAILED -> _state.update {
+                        it.copy(
+                            busy = false,
+                            progress = 0f,
+                            message = info.outputData.getString(BackgroundScheduler.KEY_ERROR)
+                                ?: "Scout failed — check your connection and try again",
+                        )
+                    }
+                    androidx.work.WorkInfo.State.CANCELLED -> _state.update {
+                        it.copy(busy = false, progress = 0f, message = "Scout cancelled")
+                    }
+                    else -> _state.update { it.copy(busy = false, progress = 0f) }
+                }
+            }
+        }
+    }
+
+    fun setQuery(value: String) = _state.update { state ->
+        state.copy(
+            query = value,
+            dossier = state.savedDossiers.firstOrNull {
+                it.opponentName.equals(value.trim(), true) && it.platform == state.platform
+            },
+        )
+    }
+
+    fun setPlatform(platform: Platform) = _state.update { state ->
+        state.copy(
+            platform = platform,
+            dossier = state.savedDossiers.firstOrNull {
+                it.opponentName.equals(state.query.trim(), true) && it.platform == platform
+            },
+        )
+    }
+
+    fun setGameLimit(limit: Int) = _state.update { it.copy(gameLimit = limit) }
 
     fun search() {
         val current = _state.value
-        startScout(current.query.trim(), current.platform)
+        enqueue(current.query.trim(), current.platform, current.gameLimit)
     }
 
     /** Auto-scouts the exact user returned by smart search, avoiding a second fuzzy lookup. */
     fun searchFromSuggestion(suggestion: PlayerSuggestion) {
         _state.update { it.copy(query = suggestion.username, platform = suggestion.platform) }
-        startScout(suggestion.username, suggestion.platform)
+        enqueue(suggestion.username, suggestion.platform, _state.value.gameLimit)
     }
 
-    private fun startScout(query: String, platform: Platform) {
-        if (query.isBlank()) return
-        viewModelScope.launch {
-            _state.update { it.copy(busy = true, message = null, profile = null, dossier = null) }
-            runCatching {
-                val profile = sync.fetchProfile(query, platform)
-                    ?: error("Player not found on ${platform.label}. Try the other platform or check the spelling.")
-                val allGames = sync.scoutGames(query, platform)
-                val games = allGames.take(250)
-                val own = sync.ownAccounts().map { it.username.lowercase() }.toSet()
-                val dossier = withContext(Dispatchers.Default) {
-                    OpponentGameplan.build(profile.username, platform, games, own)
-                }
-                _state.update {
-                    it.copy(
-                        busy = false,
-                        profile = profile,
-                        dossier = dossier,
-                        message = if (allGames.size > games.size) {
-                            "Dossier based on the 250 most recent games"
-                        } else null,
-                    )
-                }
-            }.onFailure { error ->
-                _state.update {
-                    it.copy(busy = false, message = "Scout error: ${error.message ?: "unknown error"}")
-                }
-            }
-        }
+    private fun enqueue(username: String, platform: Platform, limit: Int) {
+        if (username.isBlank()) return
+        _state.update { it.copy(busy = true, progress = 0f, message = null, dossier = null) }
+        val resolved = if (limit == SyncGameLimits.CUSTOM) 500 else SyncGameLimits.effective(limit)
+        BackgroundScheduler.enqueueScout(context, username, platform, resolved)
+    }
+
+    fun cancel() {
+        BackgroundScheduler.cancelScout(context)
+        _state.update { it.copy(busy = false, progress = 0f, message = "Scout cancelled") }
     }
 
     suspend fun explorerSuggestions(fen: String): List<MoveSuggestion> = explorer.suggestions(fen)
@@ -387,8 +450,18 @@ data class ReviewState(
     val arrows: List<com.fredsystems.brilliantboard.ui.board.BoardArrow> = emptyList(),
     val flipped: Boolean = false,
     val drill: DrillState? = null,
+    val problem: ProblemState? = null,
+    val problemExpanded: Boolean = false,
     val linePlaying: Boolean = false,
     val playingThrough: Boolean = false,
+)
+
+data class ProblemState(
+    val ply: Int,
+    val badge: com.fredsystems.brilliantboard.domain.model.MoveBadge?,
+    val title: String,
+    val description: String,
+    val winLoss: Float,
 )
 
 data class DrillState(
@@ -402,9 +475,11 @@ data class DrillState(
 class ReviewViewModel(
     private val repo: ChessRepository,
     private val engine: StockfishEngine,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReviewState())
     val state: StateFlow<ReviewState> = _state.asStateFlow()
+    private var gamesJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -420,18 +495,19 @@ class ReviewViewModel(
     }
 
     fun load(username: String) {
-        viewModelScope.launch {
-            val games = repo.observeGames(username).first()
-            val previous = _state.value
-            val nextGame = if (previous.selectedAccount == username) previous.selected else games.firstOrNull()
-            _state.update {
-                it.copy(
-                    selectedAccount = username,
-                    games = games,
-                    selected = nextGame,
-                )
+        gamesJob?.cancel()
+        gamesJob = viewModelScope.launch {
+            repo.observeGames(username).collect { games ->
+                val previous = _state.value
+                val nextGame = if (previous.selectedAccount == username) {
+                    previous.selected?.let { selected -> games.firstOrNull { it.id == selected.id } }
+                        ?: games.firstOrNull()
+                } else games.firstOrNull()
+                _state.update {
+                    it.copy(selectedAccount = username, games = games, selected = nextGame)
+                }
+                if (nextGame != null && previous.selected?.id != nextGame.id) select(nextGame)
             }
-            nextGame?.let { select(it) }
         }
     }
 
@@ -441,9 +517,11 @@ class ReviewViewModel(
                 selected = game,
                 report = null,
                 currentPly = 0,
-                position = Position.START,
+                position = game.startPosition(),
                 lastMove = null,
                 arrows = emptyList(),
+                problem = null,
+                drill = null,
             )
         }
         viewModelScope.launch {
@@ -481,13 +559,10 @@ class ReviewViewModel(
             _state.update { it.copy(busy = true, progress = 0.01f, message = null, report = null) }
             runCatching {
                 val fallback = PgnEvaluator(game)
-                val evaluator = if (engine.isAvailable) {
-                    HybridEvaluator(engine, fallback)
-                } else {
-                    fallback
-                }
-                if (!engine.isAvailable) {
-                    _state.update { it.copy(message = "Using PGN/material estimates (Stockfish unavailable)") }
+                val useEngine = settings.settings.first().engineEnabled && engine.isAvailable
+                val evaluator = if (useEngine) HybridEvaluator(engine, fallback) else fallback
+                if (!useEngine) {
+                    _state.update { it.copy(message = "Using PGN/material estimates (Stockfish unavailable or disabled)") }
                 }
                 val report = GameReviewEngine.analyse(
                     game = game,
@@ -530,10 +605,43 @@ class ReviewViewModel(
         }
     }
 
-    fun jumpTo(ply: Int) {
+    fun jumpTo(ply: Int, keepProblem: Boolean = false) {
         val game = _state.value.selected ?: return
         val (position, lastMove) = positionAt(game, ply)
-        _state.update { it.copy(currentPly = ply, position = position, lastMove = lastMove, arrows = emptyList()) }
+        _state.update {
+            it.copy(
+                currentPly = ply,
+                position = position,
+                lastMove = lastMove,
+                arrows = emptyList(),
+                problem = if (keepProblem) it.problem else null,
+                problemExpanded = if (keepProblem) it.problemExpanded else false,
+            )
+        }
+    }
+
+    private fun problemFor(ply: Int): ProblemState? {
+        val review = _state.value.report?.reviews?.firstOrNull { it.ply == ply } ?: return null
+        return ProblemState(
+            ply = ply,
+            badge = review.badge,
+            title = when {
+                review.badge == com.fredsystems.brilliantboard.domain.model.MoveBadge.BRILLIANT -> "Brilliant move!"
+                review.badge == com.fredsystems.brilliantboard.domain.model.MoveBadge.GREAT -> "Great move!"
+                review.badge == com.fredsystems.brilliantboard.domain.model.MoveBadge.MISSED_MATE -> "Missed mate"
+                else -> "Critical moment"
+            },
+            description = review.comment.orEmpty(),
+            winLoss = review.winLoss,
+        )
+    }
+
+    fun showProblem(ply: Int) {
+        _state.update { it.copy(problem = problemFor(ply), problemExpanded = true) }
+    }
+
+    fun dismissProblem() = _state.update {
+        it.copy(problem = null, problemExpanded = false, drill = null)
     }
 
     fun showBestLine(ply: Int) {
@@ -583,10 +691,11 @@ class ReviewViewModel(
     fun startDrill(ply: Int) {
         val review = _state.value.report?.reviews?.firstOrNull { it.ply == ply } ?: return
         val expected = review.bestMoveUci ?: return
-        jumpTo(ply)
+        jumpTo(ply, keepProblem = true)
         _state.update {
             it.copy(
                 drill = DrillState(ply = ply, expectedUci = expected, feedback = "Find the best move"),
+                problem = problemFor(ply),
                 arrows = emptyList(),
             )
         }
@@ -610,7 +719,7 @@ class ReviewViewModel(
 
     fun stopDrill() = _state.update { it.copy(drill = null) }
 
-    /** Auto-plays the remaining game, pausing longer on mistakes and key moments. */
+    /** Auto-plays the game and stops at the first critical move so the user can train it. */
     fun togglePlaythrough() {
         if (_state.value.playingThrough) {
             _state.update { it.copy(playingThrough = false) }
@@ -619,19 +728,32 @@ class ReviewViewModel(
         val game = _state.value.selected ?: return
         val report = _state.value.report
         viewModelScope.launch(Dispatchers.Default) {
-            _state.update { it.copy(playingThrough = true, drill = null) }
+            _state.update { it.copy(playingThrough = true, drill = null, problem = null, problemExpanded = false) }
             for (ply in (_state.value.currentPly + 1)..game.moves.size) {
                 if (!_state.value.playingThrough) break
-                val critical = report?.reviews?.firstOrNull { it.ply == ply }?.isCritical == true
-                kotlinx.coroutines.delay(if (critical) 1200L else 450L)
-                jumpTo(ply)
+                kotlinx.coroutines.delay(450L)
+                jumpTo(ply, keepProblem = true)
+                val review = report?.reviews?.firstOrNull { it.ply == ply }
+                if (review?.isCritical == true) {
+                    _state.update {
+                        it.copy(
+                            playingThrough = false,
+                            problem = problemFor(ply),
+                            problemExpanded = true,
+                            drill = review.bestMoveUci?.let { uci ->
+                                DrillState(ply = ply, expectedUci = uci, feedback = "Find the best move")
+                            },
+                        )
+                    }
+                    break
+                }
             }
             _state.update { it.copy(playingThrough = false) }
         }
     }
 
     private fun positionAt(game: GameRecord, ply: Int): Pair<Position, Pair<Int, Int>?> {
-        var position = Position.START
+        var position = game.startPosition()
         var last: Pair<Int, Int>? = null
         game.moves.take(ply).forEach { move ->
             val parsed = move.uci?.let { position.parseUci(it) } ?: position.parseSan(move.san)
@@ -668,6 +790,7 @@ class SandboxViewModel(
     private val parser: com.fredsystems.brilliantboard.data.scraper.PgnParser,
     private val explorer: ExplorerApi,
     private val sounds: com.fredsystems.brilliantboard.util.MoveSounds,
+    private val settings: SettingsRepository,
 ) : ViewModel() {
     private val _state = MutableStateFlow(SandboxState(engineAvailable = engine.isAvailable))
     val state: StateFlow<SandboxState> = _state.asStateFlow()
@@ -762,7 +885,7 @@ class SandboxViewModel(
             _state.update { it.copy(message = "Could not parse that PGN") }
             return@launch
         }
-        var position = Position.START
+        var position = game.startPosition()
         var last: Pair<Int, Int>? = null
         game.moves.forEach { move ->
             val parsed = move.uci?.let { position.parseUci(it) } ?: position.parseSan(move.san)
@@ -777,7 +900,8 @@ class SandboxViewModel(
     fun evaluate() = viewModelScope.launch {
         runCatching {
             val position = _state.value.position
-            val evaluator = HybridEvaluator(engine, MaterialEvaluator)
+            val useEngine = settings.settings.first().engineEnabled && engine.isAvailable
+            val evaluator = if (useEngine) HybridEvaluator(engine, MaterialEvaluator) else MaterialEvaluator
             val lines = evaluator.evaluate(position.fen(), emptyList(), 16, 3)
             val best = lines.firstOrNull()
             val win = WinProbability.from(best?.cp, best?.mate)?.let {
@@ -794,7 +918,7 @@ class SandboxViewModel(
                     evalLabel = label,
                     evalCp = best?.cp,
                     evalMate = best?.mate,
-                    message = if (!engine.isAvailable) "Using material evaluation (Stockfish unavailable)" else it.message,
+                    message = if (!useEngine) "Using material evaluation (Stockfish unavailable or disabled)" else it.message,
                 )
             }
         }.onFailure { error ->
@@ -824,9 +948,12 @@ class SettingsViewModel(private val repository: SettingsRepository) : ViewModel(
     fun setTheme(theme: String) = viewModelScope.launch { repository.setBoardTheme(theme) }
     fun setPieceSet(set: String) = viewModelScope.launch { repository.setPieceSet(set) }
     fun setBoardScale(scale: Float) = viewModelScope.launch { repository.setBoardScale(scale) }
+    fun setUiDensity(density: Float) = viewModelScope.launch { repository.setUiDensity(density) }
+    fun setEngineEnabled(enabled: Boolean) = viewModelScope.launch { repository.setEngineEnabled(enabled) }
     fun setSound(enabled: Boolean) = viewModelScope.launch { repository.setSound(enabled) }
     fun setDepth(depth: Int) = viewModelScope.launch { repository.setDepth(depth) }
     fun setSyncGameLimit(limit: Int) = viewModelScope.launch { repository.setSyncGameLimit(limit) }
+    fun setSyncAllLimit(limit: Int) = viewModelScope.launch { repository.setSyncAllLimit(limit) }
     fun setDynamic(enabled: Boolean) = viewModelScope.launch { repository.setDynamicColor(enabled) }
     fun setAutoUpdates(enabled: Boolean) = viewModelScope.launch { repository.setAutoUpdates(enabled) }
     fun setAccent(theme: String) = viewModelScope.launch { repository.setAccent(theme) }

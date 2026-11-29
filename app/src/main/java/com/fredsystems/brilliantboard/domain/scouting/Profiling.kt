@@ -1,10 +1,13 @@
 package com.fredsystems.brilliantboard.domain.scouting
 
+import kotlinx.serialization.Serializable
+
 import com.fredsystems.brilliantboard.domain.model.GameRecord
 import com.fredsystems.brilliantboard.domain.model.GameResult
 import com.fredsystems.brilliantboard.domain.model.Platform
 import com.fredsystems.brilliantboard.domain.model.Side
 
+@Serializable
 data class TiltProfile(
     val afterOneLoss: Float,
     val afterTwoLosses: Float,
@@ -56,6 +59,7 @@ object TiltAnalytics {
     }
 }
 
+@Serializable
 data class StyleProfile(
     val aggressionScore: Float,
     val tradeHappiness: Float,
@@ -99,6 +103,7 @@ object StyleProfiler {
     }
 }
 
+@Serializable
 data class MoveFrequency(val move: String, val count: Int, val percentage: Float)
 
 object RepertoireBreadth {
@@ -114,6 +119,7 @@ object RepertoireBreadth {
     }
 }
 
+@Serializable
 data class HeadToHead(
     val games: Int,
     val wdl: Wdl,
@@ -136,6 +142,7 @@ object HeadToHeadFinder {
     }
 }
 
+@Serializable
 data class GameplanCard(
     val opponentName: String,
     val platform: Platform,

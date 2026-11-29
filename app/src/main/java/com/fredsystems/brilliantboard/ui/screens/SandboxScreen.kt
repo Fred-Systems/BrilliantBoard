@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -63,15 +62,18 @@ fun SandboxScreen(
         viewModel.evaluate()
     }
 
+    val boardSize = (340 * settings.settings.boardScale).dp
+    val whiteCp = state.evalCp?.let { if (state.position.whiteToMove) it else -it }
+    val whiteMate = state.evalMate?.let { if (state.position.whiteToMove) it else -it }
+
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         item {
             SectionCard(title = "Free analysis / sandbox") {
                 Row(Modifier.fillMaxWidth()) {
                     EvaluationBar(
-                        scoreCp = state.evalCp,
-                        mate = state.evalMate,
-                        whiteToMove = state.position.whiteToMove,
-                        modifier = Modifier.height((340 * settings.settings.boardScale).dp),
+                        scoreCp = whiteCp,
+                        mate = whiteMate,
+                        modifier = Modifier.height(boardSize - 8.dp).align(Alignment.CenterVertically),
                     )
                     BoardWithCoords(
                         position = state.position,
@@ -80,11 +82,43 @@ fun SandboxScreen(
                         flipped = state.flipped,
                         lastMove = state.lastMove,
                         showLegalMoves = settings.settings.showLegalMoves,
-                        boardSize = (340 * settings.settings.boardScale).dp,
+                        boardSize = boardSize,
                         onSquareClick = {},
                         onMove = { viewModel.onMove(it) },
                     )
                 }
+                Spacer(Modifier.height(6.dp))
+                Text("Lichess opening book", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExplorerApi.SOURCES.forEach { source ->
+                        FilterChip(
+                            selected = state.explorerSource == source,
+                            onClick = { viewModel.setExplorerSource(source) },
+                            label = { Text(source.replaceFirstChar { it.uppercase() }) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Button(onClick = { viewModel.loadExplorer() }, Modifier.fillMaxWidth()) {
+                    Text(if (state.explorerLoading) "Loading…" else "Explore this position")
+                }
+                if (state.explorerInfo.isNotBlank()) {
+                    Text(state.explorerInfo, style = MaterialTheme.typography.bodySmall)
+                }
+                if (state.explorerLoading) {
+                    LinearProgressIndicator(progress = { 0.5f }, modifier = Modifier.fillMaxWidth())
+                }
+                state.suggestions.take(12).forEach { suggestion ->
+                    ExplorerMoveRow(suggestion) { viewModel.playUci(suggestion.uci) }
+                }
+                if (state.suggestions.isEmpty() && !state.explorerLoading) {
+                    Text(
+                        "Tap Explore to see the most played moves in this position.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { viewModel.toggleFlip() }) { Text("Flip") }
                     OutlinedButton(onClick = { viewModel.undo() }) { Text("Undo") }
@@ -105,42 +139,6 @@ fun SandboxScreen(
                     StatTile("Material", materialLabel(state.position), modifier = Modifier.weight(1f))
                 }
             }
-        }
-
-        item {
-            SectionCard(title = "Lichess opening explorer") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExplorerApi.SOURCES.forEach { source ->
-                        FilterChip(
-                            selected = state.explorerSource == source,
-                            onClick = { viewModel.setExplorerSource(source) },
-                            label = { Text(source.replaceFirstChar { it.uppercase() }) },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Button(onClick = { viewModel.loadExplorer() }, Modifier.fillMaxWidth()) {
-                    Text(if (state.explorerLoading) "Loading…" else "Explore this position")
-                }
-                if (state.explorerInfo.isNotBlank()) {
-                    Text(state.explorerInfo, style = MaterialTheme.typography.titleSmall)
-                }
-                if (state.explorerLoading) LinearProgressIndicator(
-                    progress = { 0.5f },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (state.suggestions.isEmpty() && !state.explorerLoading) {
-                    Text(
-                        "Tap a move below to play it on the board. Win/Draw/Loss bars update for every candidate.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        items(state.suggestions) { suggestion ->
-            ExplorerMoveRow(suggestion) { viewModel.playUci(suggestion.uci) }
         }
 
         item {

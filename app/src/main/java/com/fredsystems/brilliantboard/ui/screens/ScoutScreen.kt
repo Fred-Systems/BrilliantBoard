@@ -1,5 +1,6 @@
 package com.fredsystems.brilliantboard.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,18 +11,25 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.fredsystems.brilliantboard.data.repository.SyncGameLimits
 import com.fredsystems.brilliantboard.domain.model.Platform
 import com.fredsystems.brilliantboard.ui.ScoutViewModel
+import com.fredsystems.brilliantboard.util.ReportPrinter
 import com.fredsystems.brilliantboard.ui.common.EmptyState
 import com.fredsystems.brilliantboard.ui.common.ProgressRow
 import com.fredsystems.brilliantboard.ui.common.SafeContent
@@ -39,6 +47,8 @@ fun ScoutScreen(
     searchViewModel: com.fredsystems.brilliantboard.ui.SearchViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var customGames by androidx.compose.runtime.remember { mutableStateOf("") }
 
     SafeContent {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -62,11 +72,54 @@ fun ScoutScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                Text("Games to check: ${SyncGameLimits.label(state.gameLimit)}",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    (SyncGameLimits.presets + SyncGameLimits.CUSTOM).forEach { limit ->
+                        FilterChip(
+                            selected = state.gameLimit == limit,
+                            onClick = { viewModel.setGameLimit(limit) },
+                            label = {
+                                Text(if (limit == SyncGameLimits.CUSTOM) "Custom" else SyncGameLimits.label(limit))
+                            },
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    }
+                }
+                if (state.gameLimit == SyncGameLimits.CUSTOM) {
+                    OutlinedTextField(
+                        value = customGames,
+                        onValueChange = { value ->
+                            customGames = value
+                            SyncGameLimits.parse(value)?.let { viewModel.setGameLimit(it) }
+                        },
+                        label = { Text("Number of games (or 'all')") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Text(
+                    "More games take longer to prepare, but the dossier is built in the background — " +
+                        "you can leave the app. It stays saved here until it finishes or you cancel.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = { viewModel.search() },
                     enabled = !state.busy && state.query.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (state.busy) "Building dossier…" else "Generate gameplan card") }
+                if (state.busy) {
+                    LinearProgressIndicator(
+                        progress = { state.progress.coerceIn(0f, 1f) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedButton(
+                        onClick = { viewModel.cancel() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Cancel dossier") }
+                }
                 state.message?.let { Text(it, color = Danger, style = MaterialTheme.typography.bodySmall) }
             }
         }
@@ -93,6 +146,17 @@ fun ScoutScreen(
                             )
                         }
                     }
+                    OutlinedButton(
+                        onClick = {
+                            ReportPrinter.print(
+                                context = context,
+                                title = "Gameplan vs ${dossier.opponentName}",
+                                html = ReportPrinter.cardHtml(dossier),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Print / save dossier report") }
+                    Spacer(Modifier.height(8.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         StatTile("Games", dossier.gamesAnalyzed.toString(), modifier = Modifier.weight(1f))
                         StatTile("H2H", dossier.headToHead.games.toString(), Accent, Modifier.weight(1f))

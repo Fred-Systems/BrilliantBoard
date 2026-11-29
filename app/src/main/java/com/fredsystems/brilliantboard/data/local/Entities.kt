@@ -79,3 +79,14 @@ data class AnalysisEntity(
     val depth: Int,
     val multiPv: Int,
 )
+
+@Entity(tableName = "scout_dossiers", indices = [Index(value = ["updatedAt"])])
+data class ScoutDossierEntity(
+    @PrimaryKey val key: String,
+    val opponentName: String,
+    val platform: String,
+    val cardJson: String,
+    val gamesAnalyzed: Int,
+    val createdAt: Long,
+    val updatedAt: Long,
+)

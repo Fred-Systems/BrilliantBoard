@@ -1,5 +1,6 @@
 package com.fredsystems.brilliantboard.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.background
@@ -54,6 +55,7 @@ fun HomeScreen(
     var platform by remember { mutableStateOf(Platform.CHESS_COM) }
     var gameLimit by remember { mutableStateOf(settings.settings.syncGameLimit) }
     var customLimit by remember { mutableStateOf("") }
+    var syncAllLimit by remember { mutableStateOf(SyncGameLimits.SYNC_ALL_DEFAULT) }
     var limitLoaded by remember { mutableStateOf(false) }
     val resolvedLimit = if (gameLimit == SyncGameLimits.CUSTOM) {
         SyncGameLimits.parse(customLimit)
@@ -61,6 +63,7 @@ fun HomeScreen(
     LaunchedEffect(settings.settings.syncGameLimit) {
         if (!limitLoaded) {
             gameLimit = settings.settings.syncGameLimit
+            syncAllLimit = settings.settings.syncAllLimit
             limitLoaded = true
         }
     }
@@ -167,16 +170,41 @@ fun HomeScreen(
         }
 
         item {
-            SectionCard(title = "My profiles", trailing = {
-                Button(onClick = { viewModel.syncAll() }, enabled = !state.busy) { Text("Sync all") }
-            }) {
+            SectionCard(title = "My profiles") {
+                Text("Sync all: latest ${SyncGameLimits.label(syncAllLimit)} games",
+                    style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                    SyncGameLimits.presets.forEach { limit ->
+                        FilterChip(
+                            selected = syncAllLimit == limit,
+                            onClick = { syncAllLimit = limit },
+                            label = { Text(SyncGameLimits.label(limit)) },
+                            modifier = Modifier.padding(end = 6.dp),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { viewModel.syncAll(syncAllLimit) },
+                    enabled = !state.busy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Sync all in background") }
+                Spacer(Modifier.height(8.dp))
                 if (state.accounts.isEmpty()) {
                     EmptyState("Link a Chess.com or Lichess account to begin")
                 } else {
                     state.accounts.forEach { account ->
-                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
                             Text("${account.displayLabel} · ${account.platform.label}", Modifier.weight(1f))
                             Text(account.ratings.values.sortedDescending().firstOrNull()?.toString() ?: "—")
+                            Text(
+                                "✕",
+                                color = com.fredsystems.brilliantboard.ui.theme.Danger,
+                                modifier = Modifier.padding(start = 10.dp).clickable {
+                                    viewModel.unlink(account)
+                                },
+                            )
                         }
                     }
                 }

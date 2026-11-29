@@ -11,7 +11,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.fredsystems.brilliantboard.data.local.AnalysisDao
 import com.fredsystems.brilliantboard.data.local.AnalysisEntity
 import com.fredsystems.brilliantboard.data.local.GameDao
+import com.fredsystems.brilliantboard.data.local.ScoutDossierDao
+import com.fredsystems.brilliantboard.data.local.ScoutDossierEntity
 import com.fredsystems.brilliantboard.data.scraper.PgnParser
+import com.fredsystems.brilliantboard.domain.scouting.GameplanCard
 import com.fredsystems.brilliantboard.domain.model.EvalPoint
 import com.fredsystems.brilliantboard.domain.model.GameRecord
 import com.fredsystems.brilliantboard.domain.model.GameReviewReport
@@ -32,6 +35,7 @@ import kotlinx.serialization.json.Json
 object SyncGameLimits {
     const val ALL = -1
     const val CUSTOM = -2
+    const val SYNC_ALL_DEFAULT = 50
     val presets = listOf(50, 100, 200, 300, 400, 500, 1000, ALL)
     fun label(limit: Int): String = if (limit == ALL) "All" else limit.toString()
     fun parse(value: String): Int? =
@@ -44,6 +48,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 class ChessRepository(
     private val gameDao: GameDao,
     private val analysisDao: AnalysisDao,
+    private val dossierDao: ScoutDossierDao,
     private val parser: PgnParser,
     private val json: Json,
 ) {
@@ -52,7 +57,7 @@ class ChessRepository(
         .map { entities ->
             entities.mapNotNull { entity ->
                 runCatching { entity.toRecord(parser) }.getOrNull()
-            }
+            }.distinctBy { it.id }
         }
         .flowOn(Dispatchers.Default)
 
@@ -109,6 +114,32 @@ class ChessRepository(
             )
         )
     }
+
+    fun observeDossiers(): Flow<List<GameplanCard>> = dossierDao.observeAll()
+        .map { rows -> rows.mapNotNull { row -> runCatching { json.decodeFromString<GameplanCard>(row.cardJson) }.getOrNull() } }
+        .flowOn(Dispatchers.Default)
+
+    suspend fun saveDossier(key: String, card: GameplanCard) {
+        val sanitized = card.copy(
+            tilt = card.tilt.copy(
+                hourlyHeatmap = card.tilt.hourlyHeatmap.map { if (it.isNaN()) 0f else it },
+                weekdayHeatmap = card.tilt.weekdayHeatmap.map { if (it.isNaN()) 0f else it },
+            ),
+        )
+        val now = System.currentTimeMillis()
+        val previous = dossierDao.find(key)
+        dossierDao.upsert(
+            ScoutDossierEntity(
+                key = key,
+                opponentName = sanitized.opponentName,
+                platform = sanitized.platform.name,
+                cardJson = json.encodeToString(sanitized),
+                gamesAnalyzed = sanitized.gamesAnalyzed,
+                createdAt = previous?.createdAt ?: now,
+                updatedAt = now,
+            )
+        )
+    }
 }
 
 private fun AnalysisEntity.toSaved(json: Json): SavedAnalysis? = runCatching {
@@ -155,6 +186,9 @@ data class AppSettings(
     val autoCheckUpdates: Boolean = true,
     val accentTheme: String = "teal",
     val syncGameLimit: Int = 500,
+    val syncAllLimit: Int = SyncGameLimits.SYNC_ALL_DEFAULT,
+    val uiDensity: Float = 1f,
+    val engineEnabled: Boolean = true,
 )
 
 class SettingsRepository(private val context: Context) {
@@ -171,6 +205,9 @@ class SettingsRepository(private val context: Context) {
         val AUTO_UPDATES = booleanPreferencesKey("auto_updates")
         val ACCENT = stringPreferencesKey("accent_theme")
         val SYNC_LIMIT = intPreferencesKey("sync_game_limit")
+        val SYNC_ALL_LIMIT = intPreferencesKey("sync_all_limit")
+        val UI_DENSITY = androidx.datastore.preferences.core.floatPreferencesKey("ui_density")
+        val ENGINE_ENABLED = booleanPreferencesKey("engine_enabled")
         val FAVORITES = androidx.datastore.preferences.core.stringSetPreferencesKey("favorite_games")
     }
 
@@ -188,19 +225,32 @@ class SettingsRepository(private val context: Context) {
             autoCheckUpdates = prefs[Keys.AUTO_UPDATES] != false,
             accentTheme = prefs[Keys.ACCENT] ?: "teal",
             syncGameLimit = prefs[Keys.SYNC_LIMIT] ?: 500,
+            syncAllLimit = prefs[Keys.SYNC_ALL_LIMIT] ?: SyncGameLimits.SYNC_ALL_DEFAULT,
+            uiDensity = (prefs[Keys.UI_DENSITY] ?: 1f).coerceIn(0.5f, 3f),
+            engineEnabled = prefs[Keys.ENGINE_ENABLED] != false,
         )
     }
 
     suspend fun setBoardTheme(theme: String) = context.settingsDataStore.edit { it[Keys.BOARD_THEME] = theme }
     suspend fun setPieceSet(set: String) = context.settingsDataStore.edit { it[Keys.PIECE_SET] = set }
     suspend fun setBoardScale(scale: Float) = context.settingsDataStore.edit {
-        it[Keys.BOARD_SCALE] = scale.coerceIn(0.6f, 1.5f)
+        it[Keys.BOARD_SCALE] = scale.coerceIn(0.5f, 2f)
+    }
+    suspend fun setUiDensity(density: Float) = context.settingsDataStore.edit {
+        it[Keys.UI_DENSITY] = density.coerceIn(0.5f, 3f)
+    }
+    suspend fun setEngineEnabled(enabled: Boolean) = context.settingsDataStore.edit {
+        it[Keys.ENGINE_ENABLED] = enabled
     }
     suspend fun setAutoUpdates(enabled: Boolean) = context.settingsDataStore.edit { it[Keys.AUTO_UPDATES] = enabled }
     suspend fun setAccent(theme: String) = context.settingsDataStore.edit { it[Keys.ACCENT] = theme }
 
     suspend fun setSyncGameLimit(limit: Int) = context.settingsDataStore.edit { prefs ->
         prefs[Keys.SYNC_LIMIT] = if (limit == SyncGameLimits.ALL) SyncGameLimits.ALL else limit.coerceIn(10, 10_000)
+    }
+
+    suspend fun setSyncAllLimit(limit: Int) = context.settingsDataStore.edit { prefs ->
+        prefs[Keys.SYNC_ALL_LIMIT] = if (limit == SyncGameLimits.ALL) SyncGameLimits.ALL else limit.coerceIn(10, 10_000)
     }
 
     val favorites: Flow<Set<String>> = context.settingsDataStore.data.map { prefs ->

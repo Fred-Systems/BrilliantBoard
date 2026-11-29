@@ -1,8 +1,10 @@
 package com.fredsystems.brilliantboard.domain.model
 
+import com.fredsystems.brilliantboard.domain.chess.Position
 import kotlinx.serialization.Serializable
 
 /** Platform a game/account belongs to. */
+@Serializable
 enum class Platform(val label: String) {
     CHESS_COM("Chess.com"),
     LICHESS("Lichess");
@@ -15,6 +17,7 @@ enum class Platform(val label: String) {
     }
 }
 
+@Serializable
 enum class Side(val label: String) {
     WHITE("White"),
     BLACK("Black");
@@ -165,6 +168,14 @@ data class GameRecord(
     val opponent: String get() = if (userSide == Side.WHITE) black else white
     val opponentElo: Int? get() = if (userSide == Side.WHITE) blackElo else whiteElo
     val moveCount: Int get() = moves.size
+}
+
+/** The true starting position of a game, honouring a PGN [FEN ...] tag when present. */
+fun GameRecord.startPosition(): Position {
+    val tagFen = pgn?.let { Regex("""\[FEN\s+"([^"]+)"\]""").find(it)?.groupValues?.get(1) }
+        ?.takeIf { it != "-" && it.isNotBlank() }
+    return if (tagFen == null) Position.START else runCatching { Position.fromFen(tagFen) }
+        .getOrDefault(Position.START)
 }
 
 /** Win probability sample used to draw the evaluation graph. */
