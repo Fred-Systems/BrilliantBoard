@@ -153,6 +153,12 @@ fun SettingsScreen(
                     if (crash == null) "No unexpected errors recorded." else "Last error:\n${crash}",
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (crash != null) {
+                    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                    Button(onClick = {
+                        clipboard.setText(androidx.compose.ui.text.AnnotatedString(crash))
+                    }, Modifier.fillMaxWidth()) { Text("Copy diagnostics") }
+                }
             }
         }
 

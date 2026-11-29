@@ -63,19 +63,33 @@ fun ReviewScreen(
     var query by remember { mutableStateOf("") }
     var resultFilter by remember { mutableStateOf("ALL") }
     var favouritesOnly by remember { mutableStateOf(false) }
-    var visibleCount by remember { mutableStateOf(60) }
+    var visibleCount by remember { mutableStateOf(50) }
+    var selectedYear by remember { mutableStateOf(0) }
+    var selectedMonth by remember { mutableStateOf(0) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     LaunchedEffect(accounts.accounts.map { it.username }) {
         accounts.accounts.firstOrNull()?.let { viewModel.load(it.username) }
     }
 
+    val years = remember(state.games) {
+        state.games.mapNotNull { game ->
+            java.util.Calendar.getInstance().apply { timeInMillis = game.playedAt }
+                .get(java.util.Calendar.YEAR)
+        }.distinct().sortedDescending()
+    }
     val filtered = state.games.filter { game ->
+        val calendar = java.util.Calendar.getInstance().apply { timeInMillis = game.playedAt }
+        val year = calendar.get(java.util.Calendar.YEAR)
+        val month = calendar.get(java.util.Calendar.MONTH) + 1
         val matchesQuery = query.isBlank() || game.opponent.contains(query, true) ||
+            game.white.contains(query, true) || game.black.contains(query, true) ||
             game.opening?.name?.contains(query, true) == true || game.opening?.eco?.contains(query, true) == true
         val matchesResult = resultFilter == "ALL" || game.result.name == resultFilter
         val matchesFavourite = !favouritesOnly || game.id in settings.favorites
-        matchesQuery && matchesResult && matchesFavourite
+        val matchesDate = (selectedYear == 0 || selectedYear == year) &&
+            (selectedMonth == 0 || selectedMonth == month)
+        matchesQuery && matchesResult && matchesFavourite && matchesDate
     }
 
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -112,6 +126,38 @@ fun ReviewScreen(
                         onClick = { favouritesOnly = !favouritesOnly },
                         label = { Text("★ Saved") },
                     )
+                }
+                Text("Year", style = MaterialTheme.typography.bodySmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = selectedYear == 0,
+                        onClick = { selectedYear = 0; selectedMonth = 0 },
+                        label = { Text("All") },
+                    )
+                    years.take(8).forEach { year ->
+                        FilterChip(
+                            selected = selectedYear == year,
+                            onClick = { selectedYear = year; selectedMonth = 0 },
+                            label = { Text("$year") },
+                        )
+                    }
+                }
+                if (selectedYear != 0) {
+                    Text("Month", style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(
+                            selected = selectedMonth == 0,
+                            onClick = { selectedMonth = 0 },
+                            label = { Text("All") },
+                        )
+                        (1..12).forEach { month ->
+                            FilterChip(
+                                selected = selectedMonth == month,
+                                onClick = { selectedMonth = month },
+                                label = { Text("$month") },
+                            )
+                        }
+                    }
                 }
                 Text("${filtered.size} games available", style = MaterialTheme.typography.bodySmall)
             }
@@ -158,9 +204,34 @@ fun ReviewScreen(
             if (visibleCount < filtered.size) {
                 item {
                     OutlinedButton(
-                        onClick = { visibleCount += 60 },
+                        onClick = { visibleCount += 50 },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    ) { Text("Show 60 more games (${filtered.size - visibleCount} remaining)") }
+                    ) { Text("Load 50 more games (${filtered.size - visibleCount} remaining)") }
+                }
+            }
+        }
+
+        state.report?.let { report ->
+            item {
+                SectionCard(title = "Game report") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatTile("White", "${report.whiteAccuracy.toInt()}%", Good, Modifier.weight(1f))
+                        StatTile("Black", "${report.blackAccuracy.toInt()}%", Accent, Modifier.weight(1f))
+                        StatTile("Blunders", report.blunders.toString(), Danger, Modifier.weight(1f))
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        StatTile("Mistakes", report.mistakes.toString(), MaterialTheme.colorScheme.tertiary,
+                            Modifier.weight(1f))
+                        StatTile("Brilliant", report.brilliancies.toString(), Accent, Modifier.weight(1f))
+                        StatTile("Key moves", report.reviews.count { it.isCritical }.toString(),
+                            modifier = Modifier.weight(1f))
+                    }
+                    Button(
+                        onClick = { viewModel.togglePlaythrough() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (state.playingThrough) "Stop playthrough" else "Play through the game")
+                    }
                 }
             }
         }

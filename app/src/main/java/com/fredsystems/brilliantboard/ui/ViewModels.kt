@@ -366,6 +366,7 @@ data class ReviewState(
     val flipped: Boolean = false,
     val drill: DrillState? = null,
     val linePlaying: Boolean = false,
+    val playingThrough: Boolean = false,
 )
 
 data class DrillState(
@@ -542,6 +543,26 @@ class ReviewViewModel(
     }
 
     fun stopDrill() = _state.update { it.copy(drill = null) }
+
+    /** Auto-plays the remaining game, pausing longer on mistakes and key moments. */
+    fun togglePlaythrough() {
+        if (_state.value.playingThrough) {
+            _state.update { it.copy(playingThrough = false) }
+            return
+        }
+        val game = _state.value.selected ?: return
+        val report = _state.value.report
+        viewModelScope.launch(Dispatchers.Default) {
+            _state.update { it.copy(playingThrough = true, drill = null) }
+            for (ply in (_state.value.currentPly + 1)..game.moves.size) {
+                if (!_state.value.playingThrough) break
+                val critical = report?.reviews?.firstOrNull { it.ply == ply }?.isCritical == true
+                kotlinx.coroutines.delay(if (critical) 1200L else 450L)
+                jumpTo(ply)
+            }
+            _state.update { it.copy(playingThrough = false) }
+        }
+    }
 
     private fun positionAt(game: GameRecord, ply: Int): Pair<Position, Pair<Int, Int>?> {
         var position = Position.START

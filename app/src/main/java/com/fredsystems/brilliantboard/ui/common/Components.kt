@@ -77,9 +77,9 @@ fun StatTile(label: String, value: String, color: Color = Accent, modifier: Modi
 fun WdlBar(wdl: Wdl, modifier: Modifier = Modifier) {
     val total = wdl.total.coerceAtLeast(1)
     Row(modifier.fillMaxWidth().height(10.dp)) {
-        Box(Modifier.weight(wdl.wins / total.toFloat()).background(Good))
-        Box(Modifier.weight(wdl.draws / total.toFloat()).background(Color(0xFF9AA0A6)))
-        Box(Modifier.weight(wdl.losses / total.toFloat()).background(Danger))
+        Box(Modifier.weight((wdl.wins / total.toFloat()).coerceAtLeast(0.001f)).background(Good))
+        Box(Modifier.weight((wdl.draws / total.toFloat()).coerceAtLeast(0.001f)).background(Color(0xFF9AA0A6)))
+        Box(Modifier.weight((wdl.losses / total.toFloat()).coerceAtLeast(0.001f)).background(Danger))
     }
     Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
         Text("${wdl.wins}W", color = Good, fontSize = 10.sp)

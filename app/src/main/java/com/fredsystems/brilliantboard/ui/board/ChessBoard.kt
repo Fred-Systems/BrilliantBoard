@@ -262,12 +262,24 @@ fun ChessBoard(
                     }
                 }
             }
+        }
+
+        Canvas(Modifier.fillMaxSize()) {
+            val cell = size.width / 8f
             arrows.forEach { arrow ->
-                val start = displayOffset(arrow.from, cell, flipped)
-                val end = displayOffset(arrow.to, cell, flipped)
-                drawLine(arrow.color, start, end, strokeWidth = cell * 0.14f)
-                val angle = kotlin.math.atan2(end.y - start.y, end.x - start.x)
-                val head = cell * 0.32f
+                val from = displayOffset(arrow.from, cell, flipped)
+                val to = displayOffset(arrow.to, cell, flipped)
+                val dx = to.x - from.x
+                val dy = to.y - from.y
+                val length = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+                val unitX = dx / length
+                val unitY = dy / length
+                val inset = cell * 0.28f
+                val start = Offset(from.x + unitX * inset, from.y + unitY * inset)
+                val end = Offset(to.x - unitX * inset, to.y - unitY * inset)
+                drawLine(arrow.color, start, end, strokeWidth = cell * 0.13f)
+                val angle = kotlin.math.atan2(dy, dx)
+                val head = cell * 0.30f
                 val path = Path().apply {
                     moveTo(end.x, end.y)
                     lineTo(end.x - head * cos(angle - 0.5).toFloat(), end.y - head * sin(angle - 0.5).toFloat())
