@@ -45,6 +45,7 @@ val appModule = module {
             isLenient = true
             encodeDefaults = true
             coerceInputValues = true
+            allowSpecialFloatingPointValues = true
         }
     }
 
@@ -92,7 +93,7 @@ val appModule = module {
     viewModel { HomeViewModel(get(), get(), get(), androidContext()) }
     viewModel { MyProfileViewModel(get(), get()) }
     viewModel { ScoutViewModel(get(), get(), get(), androidContext()) }
-    viewModel { ReviewViewModel(get(), get(), get()) }
+    viewModel { ReviewViewModel(get(), get(), get(), androidContext()) }
     viewModel { SandboxViewModel(get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get()) }
     viewModel { SearchViewModel(get(), get()) }

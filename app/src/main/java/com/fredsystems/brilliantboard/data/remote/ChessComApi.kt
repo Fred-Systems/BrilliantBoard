@@ -73,11 +73,16 @@ class ChessComApi(
     suspend fun stats(username: String): ChessComStats? =
         fetch<ChessComStats>("$BASE/player/${username.trim().lowercase()}/stats")
 
-    suspend fun archives(username: String): List<String> =
+    suspend fun archives(username: String, useEtag: Boolean = true): List<String> =
         fetch<com.fredsystems.brilliantboard.data.remote.dto.ChessComArchives>(
-            "$BASE/player/${username.trim().lowercase()}/games/archives"
+            "$BASE/player/${username.trim().lowercase()}/games/archives",
+            useEtag = useEtag,
         )?.archives.orEmpty()
 
-    suspend fun monthlyGames(archiveUrl: String): List<com.fredsystems.brilliantboard.data.remote.dto.ChessComGame> =
-        fetch<com.fredsystems.brilliantboard.data.remote.dto.ChessComGamePage>(archiveUrl)?.games.orEmpty()
+    suspend fun monthlyGames(
+        archiveUrl: String,
+        useEtag: Boolean = true,
+    ): List<com.fredsystems.brilliantboard.data.remote.dto.ChessComGame> =
+        fetch<com.fredsystems.brilliantboard.data.remote.dto.ChessComGamePage>(archiveUrl, useEtag = useEtag)
+            ?.games.orEmpty()
 }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -23,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.fredsystems.brilliantboard.data.repository.SyncGameLimits
 import com.fredsystems.brilliantboard.domain.model.Platform
+import com.fredsystems.brilliantboard.domain.model.PlayerProfile
 import com.fredsystems.brilliantboard.ui.HomeViewModel
 import com.fredsystems.brilliantboard.ui.SettingsViewModel
 import com.fredsystems.brilliantboard.ui.common.EmptyState
@@ -58,6 +61,7 @@ fun HomeScreen(
     var gameLimit by remember { mutableStateOf(settings.settings.syncGameLimit) }
     var customLimit by remember { mutableStateOf("") }
     var syncAllLimit by remember { mutableStateOf(SyncGameLimits.SYNC_ALL_DEFAULT) }
+    var pendingUnlink by remember { mutableStateOf<PlayerProfile?>(null) }
     var limitLoaded by remember { mutableStateOf(false) }
     val resolvedLimit = if (gameLimit == SyncGameLimits.CUSTOM) {
         SyncGameLimits.parse(customLimit)
@@ -227,7 +231,7 @@ fun HomeScreen(
                                 "✕",
                                 color = com.fredsystems.brilliantboard.ui.theme.Danger,
                                 modifier = Modifier.padding(start = 10.dp).clickable {
-                                    viewModel.unlink(account)
+                                    pendingUnlink = account
                                 },
                             )
                         }
@@ -259,5 +263,20 @@ fun HomeScreen(
         state.message?.let { message ->
             item { Text(message, color = MaterialTheme.typography.bodySmall.color) }
         }
+    }
+
+    pendingUnlink?.let { account ->
+        AlertDialog(
+            onDismissRequest = { pendingUnlink = null },
+            title = { Text("Remove ${account.displayLabel}?") },
+            text = { Text("This deletes the linked account, its downloaded games and local sync state from this device.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.unlink(account)
+                    pendingUnlink = null
+                }) { Text("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { pendingUnlink = null }) { Text("Cancel") } },
+        )
     }
 }

@@ -164,8 +164,19 @@ object OpponentGameplan {
         ownAccounts: Set<String>,
         ownRepertoire: Set<String> = emptySet(),
     ): GameplanCard {
-        val whiteFeatures = games.map { GameFeatureExtractor.extract(it, Side.WHITE) }
-        val blackFeatures = games.map { GameFeatureExtractor.extract(it, Side.BLACK) }
+        val fromWhite = games.map {
+            it.copy(result = it.whiteResult)
+        }
+        val fromBlack = games.map {
+            val result = when (it.whiteResult) {
+                GameResult.WIN -> GameResult.LOSS
+                GameResult.LOSS -> GameResult.WIN
+                else -> GameResult.DRAW
+            }
+            it.copy(result = result)
+        }
+        val whiteFeatures = fromWhite.map { GameFeatureExtractor.extract(it, Side.WHITE) }
+        val blackFeatures = fromBlack.map { GameFeatureExtractor.extract(it, Side.BLACK) }
         val allFeatures = whiteFeatures + blackFeatures
         val worstWhite = OpeningLeakFinder.analyze(whiteFeatures, Side.WHITE, minGames = 1).take(3)
         val worstBlack = OpeningLeakFinder.analyze(blackFeatures, Side.BLACK, minGames = 1).take(3)

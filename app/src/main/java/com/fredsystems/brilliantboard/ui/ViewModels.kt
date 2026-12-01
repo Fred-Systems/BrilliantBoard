@@ -241,31 +241,31 @@ class MyProfileViewModel(
     private val _state = MutableStateFlow(ProfileState())
     val state: StateFlow<ProfileState> = _state.asStateFlow()
 
+    private var gamesJob: Job? = null
+
     init {
         viewModelScope.launch {
-            val accounts = sync.ownAccounts()
-            _state.update {
-                it.copy(accounts = accounts, selected = it.selected ?: accounts.firstOrNull())
+            sync.observeOwnAccounts().collect { accounts ->
+                _state.update {
+                    it.copy(accounts = accounts, selected = it.selected ?: accounts.firstOrNull())
+                }
+                _state.value.selected?.let { select(it) }
             }
-            _state.value.selected?.let { select(it) }
         }
     }
 
     fun select(profile: PlayerProfile) {
-        viewModelScope.launch {
+        gamesJob?.cancel()
+        gamesJob = viewModelScope.launch {
             _state.update { it.copy(selected = profile, busy = true, message = null) }
-            runCatching {
-                val allGames = repo.observeGames(profile.username).first()
-                val games = allGames.take(ANALYSIS_GAME_LIMIT)
-                val notice = if (allGames.size > games.size) {
-                    "Analysing the $ANALYSIS_GAME_LIMIT most recent games of ${allGames.size}"
-                } else null
-                _state.update { it.copy(message = notice) }
+            repo.observeGames(profile.username).collect { games ->
                 val dashboard = withContext(Dispatchers.Default) { buildDashboard(profile, games) }
-                _state.update { it.copy(busy = false, dashboard = dashboard) }
-            }.onFailure { error ->
                 _state.update {
-                    it.copy(busy = false, message = "Dashboard error: ${error.message ?: "unknown error"}")
+                    it.copy(
+                        busy = false,
+                        dashboard = dashboard,
+                        message = if (games.isEmpty()) "No games yet — sync this account to build your profile" else null,
+                    )
                 }
             }
         }
@@ -274,6 +274,7 @@ class MyProfileViewModel(
     private fun buildDashboard(profile: PlayerProfile, games: List<GameRecord>): ProfileDashboard {
         val features = games.map { runCatching { GameFeatureExtractor.extract(it, it.userSide) }.getOrNull() }
             .filterNotNull()
+        val normalized = features.map { it.copy(side = Side.WHITE) }
         val openingStats = features
             .groupBy { it.eco ?: "?" }
             .mapNotNull { (eco, group) ->
@@ -287,9 +288,11 @@ class MyProfileViewModel(
             }
             .sortedBy { it.wdl.scorePercent }
 
-        val tilt = com.fredsystems.brilliantboard.domain.scouting.TiltAnalytics.analyze(features, Side.WHITE)
-        val style = com.fredsystems.brilliantboard.domain.scouting.StyleProfiler.analyze(features, Side.WHITE, tilt)
-        val clock = com.fredsystems.brilliantboard.domain.scouting.ClockIQ.analyze(features, Side.WHITE)
+        val tilt = com.fredsystems.brilliantboard.domain.scouting.TiltAnalytics.analyze(normalized, Side.WHITE)
+        val style = com.fredsystems.brilliantboard.domain.scouting.StyleProfiler.analyze(normalized, Side.WHITE, tilt)
+        val clock = com.fredsystems.brilliantboard.domain.scouting.ClockIQ.analyze(
+            normalized, Side.WHITE, respectUserSide = true,
+        )
         val wdl = games.map { it.result }.fold(Wdl()) { acc, r -> acc + Wdl(
             if (r == com.fredsystems.brilliantboard.domain.model.GameResult.WIN) 1 else 0,
             if (r == com.fredsystems.brilliantboard.domain.model.GameResult.DRAW) 1 else 0,
@@ -302,18 +305,14 @@ class MyProfileViewModel(
             wdl = wdl,
             openings = openingStats,
             clock = clock,
-            phases = com.fredsystems.brilliantboard.domain.scouting.PhaseMastery.analyze(games, Side.WHITE),
+            phases = com.fredsystems.brilliantboard.domain.scouting.PhaseMastery.analyze(games, Side.WHITE, respectUserSide = true),
             endgames = com.fredsystems.brilliantboard.domain.scouting.EndgameConversionLab.analyze(features),
             tilt = tilt,
-            tactics = com.fredsystems.brilliantboard.domain.scouting.TacticalMotifs.analyze(games, Side.WHITE),
+            tactics = com.fredsystems.brilliantboard.domain.scouting.TacticalMotifs.analyze(games, Side.WHITE, respectUserSide = true),
             style = style,
             ratingCurves = buildRatingCurves(profile),
             timeTroubleGames = features.count { it.timeTroubleBlunders > 0 },
         )
-    }
-
-    companion object {
-        private const val ANALYSIS_GAME_LIMIT = 100
     }
 
     private fun buildRatingCurves(profile: PlayerProfile): List<RatingCurve> {
@@ -384,8 +383,24 @@ class ScoutViewModel(
                             message = null,
                         )
                     }
-                    androidx.work.WorkInfo.State.SUCCEEDED -> _state.update {
-                        it.copy(busy = false, progress = 1f, message = "Dossier saved on this device")
+                    androidx.work.WorkInfo.State.SUCCEEDED -> {
+                        val name = info.outputData.getString(BackgroundScheduler.KEY_SCOUT_NAME)
+                        val platformName = info.outputData.getString(BackgroundScheduler.KEY_SCOUT_PLATFORM)
+                        val platform = platformName?.let { runCatching { Platform.valueOf(it) }.getOrNull() }
+                        _state.update {
+                            it.copy(
+                                busy = false,
+                                progress = 1f,
+                                message = "Dossier saved on this device",
+                                profile = if (name != null && platform != null) {
+                                    PlayerProfile(
+                                        id = "${platform.name}:${name.lowercase()}",
+                                        username = name,
+                                        platform = platform,
+                                    )
+                                } else it.profile,
+                            )
+                        }
                     }
                     androidx.work.WorkInfo.State.FAILED -> _state.update {
                         it.copy(
@@ -424,22 +439,32 @@ class ScoutViewModel(
 
     fun setGameLimit(limit: Int) = _state.update { it.copy(gameLimit = limit) }
 
-    fun search() {
+    fun search(limitOverride: Int? = null) {
         val current = _state.value
-        enqueue(current.query.trim(), current.platform, current.gameLimit)
+        enqueue(current.query.trim(), current.platform, limitOverride ?: current.gameLimit)
     }
 
     /** Auto-scouts the exact user returned by smart search, avoiding a second fuzzy lookup. */
-    fun searchFromSuggestion(suggestion: PlayerSuggestion) {
+    fun searchFromSuggestion(suggestion: PlayerSuggestion, limitOverride: Int? = null) {
         _state.update { it.copy(query = suggestion.username, platform = suggestion.platform) }
-        enqueue(suggestion.username, suggestion.platform, _state.value.gameLimit)
+        enqueue(suggestion.username, suggestion.platform, limitOverride ?: _state.value.gameLimit)
+    }
+
+    fun openSaved(card: GameplanCard) {
+        _state.update {
+            it.copy(
+                query = card.opponentName,
+                platform = card.platform,
+                dossier = card,
+                message = "Opened a saved dossier",
+            )
+        }
     }
 
     private fun enqueue(username: String, platform: Platform, limit: Int) {
         if (username.isBlank()) return
         _state.update { it.copy(busy = true, progress = 0f, message = null, dossier = null) }
-        val resolved = if (limit == SyncGameLimits.CUSTOM) 500 else SyncGameLimits.effective(limit)
-        BackgroundScheduler.enqueueScout(context, username, platform, resolved)
+        BackgroundScheduler.enqueueScout(context, username, platform, SyncGameLimits.effective(limit))
     }
 
     fun cancel() {
@@ -491,6 +516,7 @@ data class ReviewState(
     val problemExpanded: Boolean = false,
     val linePlaying: Boolean = false,
     val playingThrough: Boolean = false,
+    val usedEngine: Boolean = true,
 )
 
 data class ProblemState(
@@ -513,6 +539,7 @@ class ReviewViewModel(
     private val repo: ChessRepository,
     private val engine: StockfishEngine,
     private val settings: SettingsRepository,
+    private val context: Context,
 ) : ViewModel() {
     private val _state = MutableStateFlow(ReviewState())
     val state: StateFlow<ReviewState> = _state.asStateFlow()
@@ -550,10 +577,12 @@ class ReviewViewModel(
     }
 
     fun select(game: GameRecord) {
+        analysisJob?.cancel()
         _state.update {
             it.copy(
                 selected = game,
                 report = null,
+                analysedGameId = null,
                 currentPly = 0,
                 position = game.startPosition(),
                 lastMove = null,
@@ -564,16 +593,20 @@ class ReviewViewModel(
         }
         viewModelScope.launch {
             val saved = runCatching { repo.analysisFor(game.id) }.getOrNull()
-            if (saved != null && _state.value.selected?.id == game.id) {
+            if (saved != null && saved.pgnHash == game.pgn.hashCode() &&
+                _state.value.selected?.id == game.id
+            ) {
                 _state.update {
                     it.copy(
                         report = saved.report,
                         analysedGameId = game.id,
+                        usedEngine = saved.depth >= 12,
                         message = "Loaded a saved local analysis",
                     )
                 }
-            } else if (_state.value.analysedGameId != game.id) {
-                analyse(12, 3)
+            } else {
+                val prefs = runCatching { settings.settings.first() }.getOrNull()
+                analyse(prefs?.analysisDepth ?: 16, prefs?.multiPv ?: 3)
             }
         }
     }
@@ -596,7 +629,7 @@ class ReviewViewModel(
         analysisJob?.cancel()
         analysisJob = viewModelScope.launch(Dispatchers.Default) {
             _state.update { it.copy(busy = true, progress = 0.01f, message = null, report = null) }
-            runCatching {
+            try {
                 val fallback = PgnEvaluator(game)
                 val useEngine = settings.settings.first().engineEnabled && engine.isAvailable
                 val evaluator = if (useEngine) HybridEvaluator(engine, fallback) else fallback
@@ -629,18 +662,34 @@ class ReviewViewModel(
                         progress = 1f,
                         report = report,
                         analysedGameId = game.id,
-                        message = "Analysis saved locally — available any time",
+                        message = if (useEngine) "Analysis saved locally — available any time"
+                        else "Saved locally using PGN/material estimates (Stockfish unavailable)",
+                        usedEngine = useEngine,
                     )
                 }
-            }.onFailure { error ->
-                _state.update {
-                    it.copy(
-                        busy = false,
-                        analysedGameId = game.id,
-                        message = "Analysis failed: ${error.message ?: "unknown error"}",
-                    )
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (_state.value.selected?.id == game.id) {
+                    _state.update {
+                        it.copy(busy = false, message = "Analysis failed: ${error.message ?: "unknown error"}")
+                    }
                 }
             }
+        }
+    }
+
+    fun deleteSaved(gameId: String) = viewModelScope.launch {
+        runCatching { repo.deleteAnalysis(gameId) }
+        if (_state.value.analysedGameId == gameId) {
+            _state.update { it.copy(analysedGameId = null, report = null) }
+        }
+    }
+
+    fun analyseAll() {
+        BackgroundScheduler.enqueueAnalysis(context, analyseAll = true)
+        _state.update {
+            it.copy(message = "Analysing all games without a saved review in the background")
         }
     }
 
@@ -761,17 +810,17 @@ class ReviewViewModel(
         val drill = _state.value.drill ?: return
         if (drill.solved) return
         val correct = move.uci.equals(drill.expectedUci, true)
-        val applied = _state.value.position.apply(move)
+        val applied = if (correct) _state.value.position.apply(move) else _state.value.position
         _state.update {
             it.copy(
                 position = applied,
-                lastMove = move.from to move.to,
+                lastMove = if (correct) move.from to move.to else it.lastMove,
                 arrows = emptyList(),
                 drill = drill.copy(
                     attempts = drill.attempts + 1,
                     solved = correct,
-                    feedback = if (correct) "Correct — that's the engine's best move!" else
-                        "Not the best move. Try another one.",
+                    feedback = if (correct) "Correct — that's the engine's best move! Tap Continue game." else
+                        "Not the best move — the board stayed put. Try another one.",
                 ),
             )
         }
@@ -852,6 +901,7 @@ class SandboxViewModel(
 ) : ViewModel() {
     private val _state = MutableStateFlow(SandboxState(engineAvailable = engine.isAvailable))
     val state: StateFlow<SandboxState> = _state.asStateFlow()
+    private var evalJob: Job? = null
 
     fun onMove(move: ChessMove) {
         val current = _state.value
@@ -951,7 +1001,9 @@ class SandboxViewModel(
         _state.update { it.copy(position = position, lastMove = last, message = "Loaded ${game.moves.size} moves") }
     }
 
-    fun evaluate() = viewModelScope.launch {
+    fun evaluate() {
+        evalJob?.cancel()
+        evalJob = viewModelScope.launch {
         runCatching {
             val position = _state.value.position
             val useEngine = settings.settings.first().engineEnabled && engine.isAvailable
@@ -976,7 +1028,10 @@ class SandboxViewModel(
                 )
             }
         }.onFailure { error ->
-            _state.update { it.copy(message = "Evaluation failed: ${error.message}", winPercent = 50f) }
+            if (error !is kotlinx.coroutines.CancellationException) {
+                _state.update { it.copy(message = "Evaluation failed: ${error.message}", winPercent = 50f) }
+            }
+        }
         }
     }
 }
@@ -1014,6 +1069,8 @@ class SettingsViewModel(
     fun setSyncGameLimit(limit: Int) = viewModelScope.launch { repository.setSyncGameLimit(limit) }
     fun setSyncAllLimit(limit: Int) = viewModelScope.launch { repository.setSyncAllLimit(limit) }
     fun setDynamic(enabled: Boolean) = viewModelScope.launch { repository.setDynamicColor(enabled) }
+    fun setShowLegalMoves(enabled: Boolean) = viewModelScope.launch { repository.setShowLegalMoves(enabled) }
+    fun setArrowsEnabled(enabled: Boolean) = viewModelScope.launch { repository.setArrowsEnabled(enabled) }
     fun setAutoUpdates(enabled: Boolean) = viewModelScope.launch { repository.setAutoUpdates(enabled) }
     fun setAccent(theme: String) = viewModelScope.launch { repository.setAccent(theme) }
     fun toggleFavorite(gameId: String) = viewModelScope.launch { repository.toggleFavorite(gameId) }

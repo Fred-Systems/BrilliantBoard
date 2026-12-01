@@ -52,6 +52,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 } else {
                     com.fredsystems.brilliantboard.data.repository.SyncGameLimits.effective(requested)
                 }
+                val failures = mutableListOf<String>()
                 accounts.forEachIndexed { index, account ->
                     if (isStopped) return@withContext Result.failure()
                     setProgress(
@@ -60,12 +61,22 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                             BackgroundScheduler.KEY_STATUS to "Syncing ${account.username}…",
                         )
                     )
-                    runCatching { sync.sync(account.username, account.platform, limit) }
+                    val result = runCatching { sync.sync(account.username, account.platform, limit) }
+                    if (result.isFailure) {
+                        failures += "${account.username}: ${result.exceptionOrNull()?.message ?: "network error"}"
+                    }
                     setProgress(
                         workDataOf(
                             BackgroundScheduler.KEY_PROGRESS to (0.1f + 0.8f * (index + 1) / accounts.size),
-                            BackgroundScheduler.KEY_STATUS to "Synced ${account.username}",
+                            BackgroundScheduler.KEY_STATUS to if (result.isSuccess) {
+                                "Synced ${account.username}"
+                            } else "Failed ${account.username}",
                         )
+                    )
+                }
+                if (failures.isNotEmpty()) {
+                    return@withContext Result.failure(
+                        workDataOf(BackgroundScheduler.KEY_ERROR to failures.joinToString(" · ")),
                     )
                 }
                 setProgress(
@@ -92,13 +103,26 @@ class AutoAnalysisWorker(context: Context, params: WorkerParameters) :
     override suspend fun doWork(): Result = withContext(Dispatchers.Default) {
         runCatching {
             val freshnessMs = 12L * 60 * 60 * 1000
-            val useEngine = settings.settings.first().engineEnabled && engine.isAvailable
+            val prefs = settings.settings.first()
+            val useEngine = prefs.engineEnabled && engine.isAvailable
+            val depth = prefs.analysisDepth.coerceIn(12, 22)
+            val multiPv = prefs.multiPv.coerceIn(1, 5)
+            val analyseAll = inputData.getBoolean(BackgroundScheduler.KEY_ANALYSE_ALL, false)
+            val existingIds = if (analyseAll) {
+                runCatching { repo.observeAnalyses().first().map { it.report.gameId }.toSet() }
+                    .getOrDefault(emptySet())
+            } else emptySet()
             sync.ownAccounts().forEach { account ->
                 if (isStopped) return@withContext Result.failure()
-                repo.observeGames(account.username).first().take(10).forEach { game ->
+                val allGames = repo.observeGames(account.username).first()
+                val games = if (analyseAll) {
+                    allGames.filterNot { it.id in existingIds }.take(100)
+                } else allGames.take(10)
+                games.forEach { game ->
+                    if (isStopped) return@withContext Result.failure()
                     val hash = game.pgn.hashCode()
                     val cached = runCatching { repo.analysisFor(game.id) }.getOrNull()
-                    if (cached != null && cached.pgnHash == hash &&
+                    if (!analyseAll && cached != null && cached.pgnHash == hash &&
                         System.currentTimeMillis() - cached.analyzedAt < freshnessMs
                     ) {
                         return@forEach
@@ -109,11 +133,11 @@ class AutoAnalysisWorker(context: Context, params: WorkerParameters) :
                         val report = GameReviewEngine.analyse(
                             game = game,
                             evaluator = evaluator,
-                            depth = 12,
-                            multiPv = 3,
+                            depth = depth,
+                            multiPv = multiPv,
                             maxPlies = Int.MAX_VALUE,
                         )
-                        repo.saveAnalysis(game.id, account.username, report, hash, 12, 3)
+                        repo.saveAnalysis(game.id, account.username, report, hash, depth, multiPv)
                     }
                 }
             }
@@ -146,15 +170,31 @@ class ScoutWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
             setProgress(workDataOf(BackgroundScheduler.KEY_PROGRESS to 0.4f))
             val games = sync.scoutGames(profile.username, platform, limit)
             if (isStopped) return@withContext Result.failure()
+            if (games.isEmpty()) {
+                return@withContext Result.failure(
+                    workDataOf(
+                        BackgroundScheduler.KEY_ERROR to
+                            "No games found for ${profile.username} — try the other platform or check the name",
+                    )
+                )
+            }
             setProgress(workDataOf(BackgroundScheduler.KEY_PROGRESS to 0.8f))
             val own = sync.ownAccounts().map { it.username.lowercase() }.toSet()
             val card = OpponentGameplan.build(profile.username, platform, games, own)
             repo.saveDossier("${platform.name}:${profile.username.lowercase()}", card)
             setProgress(workDataOf(BackgroundScheduler.KEY_PROGRESS to 1f))
             Result.success(
-                workDataOf(BackgroundScheduler.KEY_SCOUT_KEY to "${platform.name}:${profile.username.lowercase()}"),
+                workDataOf(
+                    BackgroundScheduler.KEY_SCOUT_KEY to "${platform.name}:${profile.username.lowercase()}",
+                    BackgroundScheduler.KEY_SCOUT_NAME to profile.username,
+                    BackgroundScheduler.KEY_SCOUT_PLATFORM to platform.name,
+                )
             )
-        }.getOrDefault(Result.retry())
+        }.getOrElse { error ->
+            if (runAttemptCount >= 2) {
+                Result.failure(workDataOf(BackgroundScheduler.KEY_ERROR to (error.message ?: "Scout failed")))
+            } else Result.retry()
+        }
     }
 }
 
@@ -168,6 +208,8 @@ object BackgroundScheduler {
     const val KEY_PROGRESS = "progress"
     const val KEY_ERROR = "error"
     const val KEY_STATUS = "status"
+    const val KEY_SCOUT_NAME = "scout_name"
+    const val KEY_ANALYSE_ALL = "analyse_all"
 
     private const val PERIODIC_SYNC = "brilliantboard_periodic_sync"
     private const val SYNC_NOW = "brilliantboard_sync_now"
@@ -184,10 +226,14 @@ object BackgroundScheduler {
             .build()
         WorkManager.getInstance(context.applicationContext)
             .enqueueUniquePeriodicWork(PERIODIC_SYNC, ExistingPeriodicWorkPolicy.KEEP, periodic)
-        enqueueNow(context)
+        enqueueNow(context, policy = ExistingWorkPolicy.KEEP)
     }
 
-    fun enqueueNow(context: Context, gameLimit: Int? = null) {
+    fun enqueueNow(
+        context: Context,
+        gameLimit: Int? = null,
+        policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE,
+    ) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
@@ -198,17 +244,25 @@ object BackgroundScheduler {
             )
             .build()
         WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(SYNC_NOW, ExistingWorkPolicy.REPLACE, request)
+            .enqueueUniqueWork(SYNC_NOW, policy, request)
     }
 
     fun cancelSync(context: Context) {
-        WorkManager.getInstance(context.applicationContext).cancelUniqueWork(SYNC_NOW)
+        val manager = WorkManager.getInstance(context.applicationContext)
+        manager.cancelUniqueWork(SYNC_NOW)
+        manager.cancelUniqueWork(ANALYSIS_NOW)
     }
 
-    fun enqueueAnalysis(context: Context) {
-        val request = OneTimeWorkRequestBuilder<AutoAnalysisWorker>().build()
+    fun enqueueAnalysis(context: Context, analyseAll: Boolean = false) {
+        val request = OneTimeWorkRequestBuilder<AutoAnalysisWorker>()
+            .setInputData(workDataOf(KEY_ANALYSE_ALL to analyseAll))
+            .build()
         WorkManager.getInstance(context.applicationContext)
-            .enqueueUniqueWork(ANALYSIS_NOW, ExistingWorkPolicy.REPLACE, request)
+            .enqueueUniqueWork(
+                ANALYSIS_NOW,
+                if (analyseAll) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP,
+                request,
+            )
     }
 
     fun enqueueScout(context: Context, username: String, platform: Platform, gameLimit: Int) {

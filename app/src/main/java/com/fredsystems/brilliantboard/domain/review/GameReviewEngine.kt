@@ -162,17 +162,18 @@ object GameReviewEngine {
                 PhaseAccuracy(phase, AccuracyCalculator.gameAccuracy(combined))
             }
         }
+        val whiteScore = if (game.userSide == Side.WHITE) game.result.score else 1f - game.result.score
         return GameReviewReport(
             gameId = game.id,
             whiteAccuracy = whiteAccuracy,
             blackAccuracy = blackAccuracy,
             whitePerformanceElo = AccuracyCalculator.performanceRating(
-                score = if (game.result.score == 1f) 1f else if (game.result.score == 0f) 0f else 0.5f,
+                score = whiteScore,
                 accuracy = whiteAccuracy,
                 opponentRating = game.blackElo,
             ),
             blackPerformanceElo = AccuracyCalculator.performanceRating(
-                score = 1f - game.result.score,
+                score = 1f - whiteScore,
                 accuracy = blackAccuracy,
                 opponentRating = game.whiteElo,
             ),

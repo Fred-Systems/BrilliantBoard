@@ -172,6 +172,22 @@ fun ReviewScreen(
                     }
                 }
                 Text("${filtered.size} games available", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(
+                    onClick = {
+                        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(
+                                android.content.Intent.EXTRA_TEXT,
+                                ReportPrinter.multiGamePgn(filtered),
+                            )
+                        }
+                        context.startActivity(
+                            android.content.Intent.createChooser(intent, "Export filtered games as PGN"),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = filtered.isNotEmpty(),
+                ) { Text("Export ${filtered.size} filtered games as PGN") }
             }
         }
 
@@ -242,6 +258,12 @@ fun ReviewScreen(
                             Modifier.weight(1f))
                         StatTile("Brilliant", report.brilliancies.toString(), Accent, Modifier.weight(1f))
                     }
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        if (state.usedEngine) "Engine: Stockfish" else "Engine: PGN/material fallback",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (state.usedEngine) Good else Warning,
+                    )
                 }
             }
         }
@@ -273,8 +295,8 @@ fun ReviewScreen(
                                 theme = BoardThemes.byId(settings.settings.boardTheme),
                                 flipped = state.flipped,
                                 lastMove = state.lastMove,
-                                arrows = state.arrows,
-                                showLegalMoves = state.drill != null && state.drill?.solved != true,
+                                arrows = if (settings.settings.arrowsEnabled) state.arrows else emptyList(),
+                                showLegalMoves = (state.drill != null && state.drill?.solved != true) || settings.settings.showLegalMoves,
                                 boardSize = boardSize,
                                 onSquareClick = {},
                                 onMove = { move ->
@@ -436,6 +458,11 @@ fun ReviewScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) { Text("Cancel analysis") }
                     }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { viewModel.analyseAll() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Analyse all unanalysed games in background") }
                     state.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 }
             }
@@ -478,6 +505,13 @@ fun ReviewScreen(
                             }
                             Text("${saved.report.blunders + saved.report.mistakes} errors",
                                 style = MaterialTheme.typography.bodySmall, color = Danger)
+                            Text(
+                                "✕",
+                                color = Danger,
+                                modifier = Modifier.padding(start = 8.dp).clickable {
+                                    viewModel.deleteSaved(saved.report.gameId)
+                                },
+                            )
                         }
                     }
                 }

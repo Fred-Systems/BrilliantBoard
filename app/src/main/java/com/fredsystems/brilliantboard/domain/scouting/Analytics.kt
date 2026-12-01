@@ -195,11 +195,12 @@ data class ClockStats(
 )
 
 object ClockIQ {
-    fun analyze(features: List<GameFeatures>, side: Side): ClockStats {
-        val relevant = features.filter { it.side == side }
+    fun analyze(features: List<GameFeatures>, side: Side, respectUserSide: Boolean = false): ClockStats {
+        val relevant = features.filter { if (respectUserSide) true else it.side == side }
         val totalMoves = relevant.sumOf { it.userMoves.size }
         val totalClock = relevant.fold(0f) { acc, game ->
-            val clocks = if (side == Side.WHITE) game.game.clocks.whiteClocks else game.game.clocks.blackClocks
+            val effectiveSide = if (respectUserSide) game.game.userSide else side
+            val clocks = if (effectiveSide == Side.WHITE) game.game.clocks.whiteClocks else game.game.clocks.blackClocks
             acc + clocks.fold(0f) { sum, seconds -> sum + seconds.toFloat() }
         }
         val avg = if (totalMoves == 0) 0f else totalClock / totalMoves
@@ -237,10 +238,12 @@ object PhaseMastery {
         games: List<GameRecord>,
         side: Side,
         accuracyByGame: Map<String, Float> = emptyMap(),
+        respectUserSide: Boolean = false,
     ): List<PhaseStat> {
         return GamePhase.entries.map { phase ->
             val relevant = games.filter { game ->
-                val moves = game.moves.filter { it.side == side }
+                val effectiveSide = if (respectUserSide) game.userSide else side
+                val moves = game.moves.filter { it.side == effectiveSide }
                 val last = moves.lastOrNull() ?: return@filter false
                 val fen = last.fen
                 val nonPawn = runCatching {

@@ -21,6 +21,12 @@ move classification, and an interactive Compose chessboard.
   always allows saving the latest APK to device Downloads.
 
 ### Import & sync
+- My Profile now uses every imported game and updates live as background sync adds games;
+  results are stored from the user's perspective and all analytics honour the user's colour.
+- Analysis can be run for every unanalysed game in the background, honours the saved depth/MultiPV,
+  retries after failures, validates cached reports against the game PGN and can be cancelled.
+- Scouting bypasses conditional GETs that could return empty results, reports errors instead of
+  saving empty dossiers, keeps custom game counts, lists saved dossiers and shows a profile header.
 - Chess.com games are keyed by their unique game URL rather than the constant `[Site "Chess.com"]`
   tag, so all imported games are retained and a repair migration restores databases affected by
   the earlier single-game collapse. Sync progress is visible in Home and Settings, and can be
@@ -84,7 +90,9 @@ Settings add a wide app-density range, a wider board-size range, an engine toggl
 default, MultiPV control and an engine-ready indicator. Diagnostics support a full history and
 clear/delete actions. The sandbox opening book uses the Lichess masters database only and sits
 directly under the board. Linked accounts can be removed at any time from Home; the review picker
-can filter to analysed games and show live sync progress.
+can filter to analysed games and show live sync progress. The review picker can export the
+filtered games as a multi-game PGN, saved analyses can be deleted, account removal asks for
+confirmation, and legal-move/arrow visibility are configurable.
 
 ## Building
 

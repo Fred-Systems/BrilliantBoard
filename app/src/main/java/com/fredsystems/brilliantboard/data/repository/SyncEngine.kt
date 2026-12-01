@@ -217,9 +217,11 @@ class SyncEngine(
             when (platform) {
                 Platform.CHESS_COM -> {
                     val games = mutableListOf<GameRecord>()
-                    for (url in chessComApi.archives(username).sortedByDescending { archiveEnd(it) }) {
+                    for (url in chessComApi.archives(username, useEtag = false).sortedByDescending { archiveEnd(it) }) {
                         if (games.size >= limit) break
-                        val month = chessComApi.monthlyGames(url).sortedByDescending { it.endTime }
+                        val month = runCatching {
+                            chessComApi.monthlyGames(url, useEtag = false).sortedByDescending { it.endTime }
+                        }.getOrDefault(emptyList())
                         month.take(limit - games.size).forEach { entry ->
                             runCatching { entry.toRecord(username, url) }.getOrNull()?.let { games += it }
                         }

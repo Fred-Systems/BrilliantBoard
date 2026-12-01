@@ -6,6 +6,7 @@ import android.print.PrintAttributes
 import android.print.PrintManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.fredsystems.brilliantboard.domain.model.GameRecord
 import com.fredsystems.brilliantboard.domain.model.GameReviewReport
 import com.fredsystems.brilliantboard.domain.scouting.GameplanCard
 
@@ -86,6 +87,19 @@ object ReportPrinter {
             append("</table>")
         }
         append("<p>Title: ${escape(title)}</p>")
+    }
+
+    fun multiGamePgn(games: List<GameRecord>): String = buildString {
+        games.forEach { game ->
+            if (isNotEmpty()) append("\n\n")
+            append(game.pgn ?: "[Event \"${escape(game.opening?.name.orEmpty())}\"]\n" +
+                "[White \"${escape(game.white)}\"]\n[Black \"${escape(game.black)}\"]\n" +
+                "[Result \"${when (game.whiteResult) {
+                    com.fredsystems.brilliantboard.domain.model.GameResult.WIN -> "1-0"
+                    com.fredsystems.brilliantboard.domain.model.GameResult.LOSS -> "0-1"
+                    else -> "1/2-1/2"
+                }}\"]\n\n${game.moves.joinToString(" ") { it.san }}")
+        }
     }
 
     fun simpleHtml(title: String, lines: List<String>): String = buildString {

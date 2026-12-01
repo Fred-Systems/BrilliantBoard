@@ -260,6 +260,8 @@ fun SettingsScreen(
                 ToggleRow("Move sounds", settings.soundEnabled) { viewModel.setSound(it) }
                 ToggleRow("Dynamic colour", settings.dynamicColor) { viewModel.setDynamic(it) }
                 ToggleRow("Check for updates on launch", settings.autoCheckUpdates) { viewModel.setAutoUpdates(it) }
+                ToggleRow("Show legal move hints", settings.showLegalMoves) { viewModel.setShowLegalMoves(it) }
+                ToggleRow("Show analysis arrows", settings.arrowsEnabled) { viewModel.setArrowsEnabled(it) }
             }
         }
 

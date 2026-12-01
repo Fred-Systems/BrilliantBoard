@@ -111,6 +111,9 @@ interface AnalysisDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(analysis: AnalysisEntity)
+
+    @Query("DELETE FROM analyses WHERE gameId = :gameId")
+    suspend fun delete(gameId: String)
 }
 
 @Dao

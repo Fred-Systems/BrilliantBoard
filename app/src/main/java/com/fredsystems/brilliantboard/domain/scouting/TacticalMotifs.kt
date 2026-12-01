@@ -19,7 +19,7 @@ data class TacticalProfile(
 /** Detects recurring tactical motifs directly from stored positions — no engine required. */
 object TacticalMotifs {
 
-    fun analyze(games: List<GameRecord>, side: Side, maxGames: Int = 8): TacticalProfile {
+    fun analyze(games: List<GameRecord>, side: Side, maxGames: Int = 8, respectUserSide: Boolean = false): TacticalProfile {
         var missedMate = 0
         var forks = 0
         var pins = 0
@@ -29,19 +29,20 @@ object TacticalMotifs {
         games.take(maxGames).forEach { game ->
             val moves = game.moves
             val firstIndex = maxOf(0, moves.size - 16)
+            val effectiveSide = if (respectUserSide) game.userSide else side
             for (index in firstIndex until moves.size) {
                 val move = moves[index]
-                if (move.side != side) continue
+                if (move.side != effectiveSide) continue
                 val before = runCatching {
                     game.moves.getOrNull(index - 1)?.fen?.let { Position.fromFen(it) } ?: Position.START
                 }.getOrNull() ?: continue
                 val after = runCatching { Position.fromFen(move.fen) }.getOrNull() ?: continue
 
-                val ownMobility = attackedSquares(after, side == Side.WHITE)
-                val enemyMobility = attackedSquares(after, side != Side.WHITE)
+                val ownMobility = attackedSquares(after, effectiveSide == Side.WHITE)
+                val enemyMobility = attackedSquares(after, effectiveSide != Side.WHITE)
 
                 val valuableTargets = after.squares.mapIndexedNotNull { square, piece ->
-                    if (piece != '.' && piece.isUpperCase() != (side == Side.WHITE) &&
+                    if (piece != '.' && piece.isUpperCase() != (effectiveSide == Side.WHITE) &&
                         piece.lowercaseChar() in listOf('q', 'r', 'k')
                     ) square else null
                 }
@@ -49,24 +50,24 @@ object TacticalMotifs {
 
                 val pinned = after.squares.indices.count { square ->
                     val piece = after.pieceAt(square)
-                    if (piece == '.' || piece.isUpperCase() != (side == Side.WHITE)) return@count false
+                    if (piece == '.' || piece.isUpperCase() != (effectiveSide == Side.WHITE)) return@count false
                     val without = after.copy(squares = after.squares.replaceRange(square, square + 1, "."))
-                    val king = if (side == Side.WHITE) 'K' else 'k'
+                    val king = if (effectiveSide == Side.WHITE) 'K' else 'k'
                     val kingIndex = without.squares.indexOf(king)
-                    kingIndex >= 0 && without.isAttacked(kingIndex, side != Side.WHITE)
+                    kingIndex >= 0 && without.isAttacked(kingIndex, effectiveSide != Side.WHITE)
                 }
                 if (pinned > 0) pins++
 
                 val enemyCanWinMaterial = after.legalMoves().any { enemyMove: ChessMove ->
                     val captured = after.pieceAt(enemyMove.to)
-                    captured != '.' && captured.isUpperCase() == (side == Side.WHITE) &&
+                    captured != '.' && captured.isUpperCase() == (effectiveSide == Side.WHITE) &&
                         pieceValue(captured) >= 300 && enemyMove.to !in ownMobility
                 }
                 if (enemyCanWinMaterial) hanging++
 
                 if (opponentHasMateInOne(after) && !givesMate(before, move)) missedMate++
 
-                val enemyKing = if (side == Side.WHITE) 'k' else 'K'
+                val enemyKing = if (effectiveSide == Side.WHITE) 'k' else 'K'
                 val kingSquare = after.squares.indexOf(enemyKing)
                 if (kingSquare >= 0 && (kingSquare / 8 == 0 || kingSquare / 8 == 7) &&
                     enemyMobility.isEmpty()

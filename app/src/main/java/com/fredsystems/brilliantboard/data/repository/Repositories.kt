@@ -89,6 +89,8 @@ class ChessRepository(
 
     suspend fun analysisCount(): Int = analysisDao.count()
 
+    suspend fun deleteAnalysis(gameId: String) = analysisDao.delete(gameId)
+
     suspend fun saveAnalysis(
         gameId: String,
         ownerUsername: String,
@@ -266,6 +268,8 @@ class SettingsRepository(private val context: Context) {
     suspend fun setDepth(depth: Int) = context.settingsDataStore.edit { it[Keys.DEPTH] = depth.coerceIn(12, 22) }
     suspend fun setMultiPv(count: Int) = context.settingsDataStore.edit { it[Keys.MULTI_PV] = count.coerceIn(1, 5) }
     suspend fun setDynamicColor(enabled: Boolean) = context.settingsDataStore.edit { it[Keys.DYNAMIC] = enabled }
+    suspend fun setShowLegalMoves(enabled: Boolean) = context.settingsDataStore.edit { it[Keys.LEGAL] = enabled }
+    suspend fun setArrowsEnabled(enabled: Boolean) = context.settingsDataStore.edit { it[Keys.ARROWS] = enabled }
 }
 
 @Suppress("unused")

@@ -153,6 +153,7 @@ data class GameRecord(
     val blackElo: Int?,
     val userSide: Side,
     val result: GameResult,
+    val whiteResult: GameResult = result,
     val termination: Termination,
     val playedAt: Long,
     val timeClass: TimeClass,

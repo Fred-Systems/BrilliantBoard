@@ -1,5 +1,6 @@
 package com.fredsystems.brilliantboard.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,9 @@ fun ScoutScreen(
     val state by viewModel.state.collectAsState()
     val context = androidx.compose.ui.platform.LocalContext.current
     var customGames by androidx.compose.runtime.remember { mutableStateOf("") }
+    val resolvedLimit = if (state.gameLimit == SyncGameLimits.CUSTOM) {
+        SyncGameLimits.parse(customGames)
+    } else state.gameLimit
 
     SafeContent {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -59,7 +63,7 @@ fun ScoutScreen(
                     onValueChange = { viewModel.setQuery(it) },
                     label = "Username to scout (smart search)",
                     searchViewModel = searchViewModel,
-                    onSelected = { suggestion -> viewModel.searchFromSuggestion(suggestion) },
+                    onSelected = { suggestion -> viewModel.searchFromSuggestion(suggestion, resolvedLimit) },
                 )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -89,10 +93,7 @@ fun ScoutScreen(
                 if (state.gameLimit == SyncGameLimits.CUSTOM) {
                     OutlinedTextField(
                         value = customGames,
-                        onValueChange = { value ->
-                            customGames = value
-                            SyncGameLimits.parse(value)?.let { viewModel.setGameLimit(it) }
-                        },
+                        onValueChange = { value -> customGames = value },
                         label = { Text("Number of games (or 'all')") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
@@ -106,8 +107,8 @@ fun ScoutScreen(
                 )
                 Spacer(Modifier.height(10.dp))
                 Button(
-                    onClick = { viewModel.search() },
-                    enabled = !state.busy && state.query.isNotBlank(),
+                    onClick = { resolvedLimit?.let { viewModel.search(it) } },
+                    enabled = !state.busy && state.query.isNotBlank() && resolvedLimit != null,
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(if (state.busy) "Building dossier…" else "Generate gameplan card") }
                 if (state.busy) {
@@ -121,6 +122,28 @@ fun ScoutScreen(
                     ) { Text("Cancel dossier") }
                 }
                 state.message?.let { Text(it, color = Danger, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+
+        item {
+            SectionCard(title = "Saved dossiers") {
+                if (state.savedDossiers.isEmpty()) {
+                    Text("No saved dossiers yet. Generated reports stay on this device.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+                    state.savedDossiers.forEach { card ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { viewModel.openSaved(card) }.padding(vertical = 6.dp),
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Text("${card.opponentName} · ${card.platform.label}",
+                                Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                            Text("${card.gamesAnalyzed} games", style = MaterialTheme.typography.bodySmall,
+                                color = Accent)
+                        }
+                    }
+                }
             }
         }
 

@@ -125,6 +125,19 @@ class PgnParserTest {
     }
 
     @Test
+    fun resultIsUserRelative() {
+        val pgn = """
+            [Event "Rated"][White "Opponent"][Black "Me"][Result "1-0"]
+
+            1. e4 e5 2. Nf3 Nc6 1-0
+        """.trimIndent()
+        val game = PgnParser.parse(pgn, Platform.CHESS_COM, user = "Me")!!
+        assertEquals(com.fredsystems.brilliantboard.domain.model.GameResult.LOSS, game.result)
+        assertEquals(com.fredsystems.brilliantboard.domain.model.GameResult.WIN, game.whiteResult)
+        assertEquals(com.fredsystems.brilliantboard.domain.model.Side.BLACK, game.userSide)
+    }
+
+    @Test
     fun chessComGamesWithConstantSiteGetUniqueIds() {
         fun game(link: String) = """
             [Event "Live Chess"][Site "Chess.com"][Link "$link"][White "A"][Black "B"][Result "1-0"]

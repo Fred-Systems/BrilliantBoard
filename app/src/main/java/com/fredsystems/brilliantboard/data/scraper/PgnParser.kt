@@ -95,7 +95,8 @@ object PgnParser {
 
         val timeControl = tags["TimeControl"]
         val parsedClock = parseTimeControl(timeControl)
-        val result = GameResult.fromWhiteResult(tags["Result"] ?: inferResult(position, tags))
+        val whiteResult = GameResult.fromWhiteResult(tags["Result"] ?: inferResult(position, tags))
+        val result = GameResult.forSide(tags["Result"] ?: inferResult(position, tags), userSide)
 
         return GameRecord(
             id = preferredId?.takeIf { it.isNotBlank() }
@@ -110,6 +111,7 @@ object PgnParser {
             blackElo = tags["BlackElo"]?.toIntOrNull(),
             userSide = userSide,
             result = result,
+            whiteResult = whiteResult,
             termination = Termination.parse(tags["Termination"] ?: tags["Result"]),
             playedAt = parseDate(tags["Date"] ?: tags["UTCDate"]),
             timeClass = TimeClass.from(tags["TimeClass"] ?: timeClassFromControl(timeControl)),
